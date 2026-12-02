@@ -53,10 +53,21 @@ final class SmtpDelivery
         $mail->MessageID = '<dtrms-' . $event['event_key'] . '-' . substr(hash('sha256', $this->baseUrl), 0, 12) . '@dtrms.internal>';
         $mail->Subject = NotificationText::subject($event['type']);
 
-        $url = $this->baseUrl . '/notifications';
+        $path = '/notifications';
+        $label = 'Open notifications';
+        if (in_array($event['type'], ['weekly_schedule_updated', 'weekly_schedule_missing'], true) && !empty($event['week_start'])) {
+            $week = (new \DateTimeImmutable($event['week_start']))->format('o-\WW');
+            $path = '/staff/schedule?' . http_build_query(['week'=>$week]);
+            $label = 'Open weekly schedule';
+        }
+        if (!empty($event['employee_leave_id'])) {
+            $path = '/leave/view?id=' . (int) $event['employee_leave_id'];
+            $label = 'Open leave application';
+        }
+        $url = $this->baseUrl . $path;
         $app = $this->settings['organization_name'] ?: $this->settings['app_name'];
         $mail->isHTML(true);
-        $mail->Body = $this->html($app, $mail->Subject, $event['message'], $url);
+        $mail->Body = $this->html($app, $mail->Subject, $event['message'], $url, $label);
         $mail->AltBody = $mail->Subject . "\n\n" . $event['message'] . "\n\nOpen your portal: " . $url;
         try {
             $mail->setFrom($this->settings['email_from'], $this->settings['email_from_name'] ?: $app);
@@ -68,12 +79,13 @@ final class SmtpDelivery
         }
     }
 
-    private function html(string $organization, string $title, string $message, string $url): string
+    private function html(string $organization, string $title, string $message, string $url, string $label): string
     {
         $organization = e($organization);
         $title = e($title);
         $message = e($message);
         $url = e($url);
+        $label = e($label);
         return <<<HTML
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>$title</title></head>
@@ -84,7 +96,7 @@ final class SmtpDelivery
             <tr><td>
                 <h1 style="margin:0;font-size:24px">$title</h1>
                 <p>$message</p>
-                <p><a href="$url" style="display:inline-block;background:#0f2044;color:white;padding:10px 18px;text-decoration:none">Open notifications</a></p>
+                <p><a href="$url" style="display:inline-block;background:#0f2044;color:white;padding:10px 18px;text-decoration:none">$label</a></p>
             </td></tr>
         </table>
     </td></tr></table>

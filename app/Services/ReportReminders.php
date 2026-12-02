@@ -50,10 +50,12 @@ final class ReportReminders
                         SELECT 1 FROM staff_leaves l WHERE l.user_id = u.id AND l.status = 'approved'
                             AND ? BETWEEN l.start_date AND l.end_date
                     ) AND NOT EXISTS (
+                        SELECT 1 FROM staff_absence_requests a WHERE a.staff_id=u.id AND a.live_date=? AND a.status='approved'
+                    ) AND NOT EXISTS (
                         SELECT 1 FROM work_holidays h WHERE h.holiday_date = ?
                             AND h.department_scope IN (0, u.department_id)
                     )");
-                $missing->execute([$date, $date, $date]);
+                $missing->execute([$date, $date, $date, $date]);
                 $staff = $missing->fetchAll();
                 if ($date >= $baseline['effective_from']) {
                     $calendar = new WorkScheduleCalendar($baseline);
@@ -70,7 +72,7 @@ final class ReportReminders
 
             $supervisors = $this->db->query("SELECT DISTINCT u.id FROM users u JOIN roles role ON role.id = u.role_id AND role.code = 'supervisor'
                 JOIN role_permissions rp ON rp.role_id = role.id JOIN permissions p ON p.id = rp.permission_id AND p.code = 'supervisor_workspace'
-                JOIN supervisor_assignments a ON a.supervisor_id = u.id AND a.ended_at IS NULL
+                JOIN effective_staff_supervisors a ON a.supervisor_id = u.id
                 JOIN daily_reports r ON r.staff_id = a.staff_id AND r.status = 'submitted'
                 JOIN report_revisions v ON v.report_id = r.id AND v.revision_number = (
                     SELECT MAX(x.revision_number) FROM report_revisions x WHERE x.report_id = r.id

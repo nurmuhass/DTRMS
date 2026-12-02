@@ -69,6 +69,9 @@ final class WeeklyResults
             'percentage'=>$row['percentage']===null ? null : (float)$row['percentage'],
             'status'=>$row['compliance_status'],
         ];
+        if ((int) $row['absence_days'] > 0) {
+            $result['absence_exemptions'] = $row['absence_dates'];
+        }
         if ($old !== false && json_decode($old,true,16,JSON_THROW_ON_ERROR)==$result) {
             return false;
         }

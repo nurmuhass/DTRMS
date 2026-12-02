@@ -57,6 +57,13 @@ final class TestBrowser
         $response = curl_exec($this->handle);
         expect(is_string($response), curl_error($this->handle));
         $status = curl_getinfo($this->handle, CURLINFO_RESPONSE_CODE);
+        if ($status !== $expected && str_starts_with($path,'/leave')) {
+            fwrite(STDERR, 'Leave request fixture: ' . json_encode(array_intersect_key($post ?? [],
+                array_flip(['type','start_date','end_date','decision']))) . "\n");
+            if (preg_match('~<[^>]*role="alert"[^>]*>(.*?)</[^>]+>~s',$response,$alert)) {
+                fwrite(STDERR, trim(strip_tags($alert[1])) . "\n");
+            }
+        }
         expect($status === $expected, ($post === null ? 'GET ' : 'POST ') . "$path expected $expected, got $status");
         $size = curl_getinfo($this->handle, CURLINFO_HEADER_SIZE);
         $this->headers = substr($response, 0, $size);
@@ -309,4 +316,13 @@ require __DIR__ . '/staff-record-cases.php';
 require __DIR__ . '/compliance-matrix.php';
 require __DIR__ . '/flexible-schedule-cases.php';
 require __DIR__ . '/system-audit-cases.php';
+require __DIR__ . '/absence-cases.php';
+require __DIR__ . '/department-supervision-cases.php';
+require __DIR__ . '/managed-weekly-schedule-cases.php';
+require __DIR__ . '/integration-audit-cases.php';
+require __DIR__ . '/submission-time-reminder-cases.php';
+require __DIR__ . '/duty-schedule-cases.php';
+require __DIR__ . '/employee-leave-cases.php';
+require __DIR__ . '/employee-position-cases.php';
+require __DIR__ . '/employee-calendar-year-cases.php';
 echo 'ASSERTIONS PASSED: ' . $GLOBALS['assertions'] . PHP_EOL;

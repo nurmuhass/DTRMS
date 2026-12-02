@@ -55,7 +55,6 @@ final class ReportingController
             'departments' => ['bar', array_map(static fn (array $d): string => $d['month'] . ' · ' . $d['name'], $departments),
                 ['Submitted' => array_column($departments, 'actual'), 'Missing' => array_column($departments, 'missing')]],
             'pending' => ['bar', ['Pending supervisor', 'Pending HR'], ['Reports' => [$stats['pending_supervisor'], $stats['pending_hr']]]],
-            'arrival' => ['bar', ['On time', 'Late'], ['Assessed arrivals' => [$stats['assessed'] - $stats['late'], $stats['late']]]],
         ];
         return View::render('analytics/dashboard', [
             'title' => 'Reporting and analytics', 'principal' => $actor, 'csrf' => $this->browser->csrf(),
@@ -100,7 +99,7 @@ final class ReportingController
             $sheet = match ($type) {
                 'department' => ['Departmental monthly summary', ReportExports::DEPARTMENT_HEADS,
                     ReportExports::departmentRows($result['departments']), [16, 30]],
-                'attendance' => ['Staff-entered attendance', ReportExports::ATTENDANCE_HEADS, $result['attendance'], [34, 16, 28, 16, 24, 19, 18, 23]],
+                'attendance' => ['Recorded work times', ReportExports::ATTENDANCE_HEADS, $result['attendance'], [34, 16, 28, 16, 24, 19, 18, 23]],
                 'approval' => ['Approval activity', ReportExports::APPROVAL_HEADS, $result['approvals'], [18, 30, 18, 18]],
                 default => ['Staff submissions', ReportExports::STAFF_HEADS, array_map(static fn (array $person): array => [
                     $person['staff_name'], $person['staff_code'], $person['department_name'],

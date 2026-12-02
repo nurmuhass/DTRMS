@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use Dtrms\Controllers\AdminController;
+use Dtrms\Controllers\DutyScheduleOverview;
 use Dtrms\Controllers\AuthController;
 use Dtrms\Controllers\HomeController;
 use Dtrms\Controllers\HrController;
@@ -93,8 +94,13 @@ $staffReports = new StaffReports($database);
 $analytics = new ReportAnalytics($database);
 $workSchedules = new StaffWorkSchedules($database);
 $staffLeaves = new StaffLeaves($database);
-$weeklyController = new WeeklyScheduleController(new WeeklySchedules($database),$staffLeaves,$browser);
-foreach (['/staff/schedule'=>['staff_workspace','staff'], '/hr-manager/weekly-schedules'=>['hr_manage_organization','hr_manager']] as $path=>[$permission,$role]) {
+$submissionMonitoring = new SubmissionMonitoring($database, $workSchedules, $policy['report_deadline']);
+$dutySchedule = new DutyScheduleOverview($submissionMonitoring);
+$weeklySchedules = new WeeklySchedules($database);
+$weeklyController = new WeeklyScheduleController($weeklySchedules,$browser);
+foreach (['/staff/schedule'=>['staff_workspace','staff'], '/hr-manager/weekly-schedules'=>['hr_manage_organization','hr_manager'],
+    '/hr-officer/weekly-schedules'=>[WeeklySchedules::MANAGE,'hr_officer'],
+    '/supervisor/weekly-schedules'=>[WeeklySchedules::MANAGE,'supervisor']] as $path=>[$permission,$role]) {
     $router->add('GET',$path,$access->protected($permission,[$weeklyController,'show'],role:$role));
     $router->add('POST',$path,$access->protected($permission,$access->csrf([$weeklyController,'save']),role:$role));
 }
@@ -105,7 +111,7 @@ $router->add('GET', '/reports/analytics', $access->protected('portal_access', [$
 $router->add('GET', '/reports/export', $access->protected('portal_access', [$reporting, 'export']));
 $router->add('GET', '/administration/export', $access->protected('technical_workspace',
     [$reporting, 'administrative'], role: 'system_admin'));
-$staff = new StaffController($staffReports, new DailyReporting($database, $staffReports), $browser,
+$staff = new StaffController($staffReports, new DailyReporting($database, $staffReports), $browser, $weeklySchedules,
     array_intersect_key($policy, array_flip(['work_start', 'work_end', 'arrival_grace', 'report_deadline']))
     + ['weekly_start'=>(new WeeklySchedules($database))->start() ?: '9999-12-31']);
 foreach ([
@@ -129,7 +135,7 @@ $router->add('POST', '/notifications/read-all', $access->protected('portal_acces
 
 $supervisorReports = new SupervisorReports($database);
 $supervisor = new SupervisorController($supervisorReports, $staffReports,
-    new SupervisorApproval($database, $supervisorReports, $staffReports, $notifications), $browser);
+    new SupervisorApproval($database, $supervisorReports, $staffReports, $notifications), $browser, $dutySchedule);
 foreach ([
     '/supervisor' => 'dashboard',
     '/supervisor/reports' => 'queue',
@@ -143,7 +149,7 @@ foreach ([
 $router->add('POST', '/supervisor/report', $access->protected('supervisor_workspace',
     $access->csrf([$supervisor, 'decide']), role: 'supervisor'));
 
-$hrReview = new HrReviewController($hrReviews, $staffReports, new HrApproval($database, $hrReviews, $notifications), $browser);
+$hrReview = new HrReviewController($hrReviews, $staffReports, new HrApproval($database, $hrReviews, $notifications), $browser, $dutySchedule);
 $router->add('GET', '/hr-officer', $access->protected(HrReviews::READ, [$hrReview, 'dashboard'], role: 'hr_officer'));
 foreach ([
     '/hr' => 'dashboard',
@@ -154,11 +160,15 @@ foreach ([
 ] as $path => $handler) {
     $router->add('GET', $path, $access->protected(HrReviews::READ, [$hrReview, $handler], role: HrReviews::ROLES));
 }
+$router->add('POST', '/hr/reports/entry-time', $access->protected(HrReviews::DECIDE,
+    $access->csrf([$hrReview, 'correctEntry']), role: HrReviews::ROLES));
 $router->add('POST', '/hr/reports/view', $access->protected(HrReviews::DECIDE,
     $access->csrf([$hrReview, 'decide']), role: HrReviews::ROLES));
 
 $organization = new Organization($database);
-$submissionMonitoring = new SubmissionMonitoring($database, $workSchedules, $policy['report_deadline']);
+$staffAbsences = new \Dtrms\Controllers\StaffAbsenceController(new \Dtrms\Services\StaffAbsences($database), $submissionMonitoring, $browser);
+$router->add('GET', '/absences', $access->protected('portal_access', [$staffAbsences, 'show']));
+$router->add('POST', '/absences', $access->protected('portal_access', $access->csrf([$staffAbsences, 'save'])));
 $staffRecords = new StaffRecordsController($submissionMonitoring, $workSchedules, $staffLeaves,
     new UserAccount($database), new WeeklySchedules($database), $browser, $policy['organization_name'] ?: $policy['app_name']);
 $router->add('GET', StaffRecordsController::PATH, $access->protected('portal_access', [$staffRecords, 'profile']));
@@ -176,6 +186,32 @@ $router->add('POST', SubmissionMonitoringController::PATH . '/export', $access->
 $router->add('POST', SubmissionMonitoringController::PATH . '/holidays', $access->protected(SubmissionMonitoringController::PERMISSION,
     $access->csrf([$monitoringController, 'holidayChange']), role: SubmissionMonitoringController::ROLE));
 $leaveAttachments = new LeaveAttachments($config['leave_storage']);
+$employeePositions = new \Dtrms\Models\EmployeePositions($database);
+$leaveCalendar = new \Dtrms\Services\EmployeeLeaveCalendar($database);
+$positionController = new \Dtrms\Controllers\EmployeePositionController($employeePositions,$leaveCalendar,$browser);
+foreach (['/hr-manager/positions'=>['index'], '/hr-manager/positions/edit'=>['form','save'],
+    '/hr-manager/positions/assign'=>['assignment','assign'], '/hr-manager/positions/verify'=>['assignment','verify'],
+    '/hr-manager/positions/reconcile-opening'=>['assignment','reconcileOpening']] as $path=>$handlers) {
+    $router->add('GET',$path,$access->protected('hr_manage_organization',[$positionController,$handlers[0]],role:'hr_manager'));
+    if (isset($handlers[1])) {
+        $router->add('POST',$path,$access->protected('hr_manage_organization',$access->csrf([$positionController,$handlers[1]]),role:'hr_manager'));
+    }
+}
+$employeeLeave = new \Dtrms\Controllers\EmployeeLeaveController(
+    new \Dtrms\Services\EmployeeLeave($database,$leaveAttachments,$leaveCalendar),
+    $leaveAttachments,$browser);
+foreach (['/leave'=>['index'], '/leave/apply'=>['form','save'], '/leave/view'=>['detail','decide'],
+    '/leave/days'=>['preview'], '/leave/document'=>['download'], '/leave/review'=>['review'],
+    '/leave/policies'=>['policy','savePolicy'], '/leave/balances'=>['balanceRegister']] as $path=>$handlers) {
+    $policyRoute = $path==='/leave/policies';
+    $permission = $policyRoute ? 'hr_manage_organization' : 'portal_access';
+    $role = $policyRoute ? 'hr_manager' : null;
+    $router->add('GET',$path,$access->protected($permission,[$employeeLeave,$handlers[0]],role:$role));
+    if (isset($handlers[1])) {
+        $router->add('POST',$path,$access->protected($permission,$access->csrf([$employeeLeave,$handlers[1]]),role:$role));
+    }
+}
+
 $leaveController = new StaffLeaveController($organization, $staffLeaves,
     new StaffLeaveManagement($database, $staffLeaves, $leaveAttachments), $leaveAttachments, $browser);
 foreach ([
@@ -196,10 +232,11 @@ $router->add('GET', '/hr-manager/schedules', $access->protected('hr_manage_organ
     [$scheduleController, 'index'], role: 'hr_manager'));
 $router->add('POST', '/hr-manager/schedules', $access->protected('hr_manage_organization',
     $access->csrf([$scheduleController, 'save']), role: 'hr_manager'));
-$hr = new HrController($organization, new HrManagement($database, $organization), $browser);
+$hr = new HrController($organization, new HrManagement($database, $organization), $browser, new \Dtrms\Models\DepartmentSupervisors($database), $dutySchedule, $employeePositions);
 foreach ([
     '/hr-manager' => ['dashboard'],
     '/hr-manager/departments' => ['departments'],
+    '/hr-manager/departments/supervision' => ['departmentForm', 'departmentSupervision'],
     '/hr-manager/departments/edit' => ['departmentForm', 'saveDepartment'],
     '/hr-manager/departments/status' => [null, 'departmentStatus'],
     '/hr-manager/staff' => ['directory'],

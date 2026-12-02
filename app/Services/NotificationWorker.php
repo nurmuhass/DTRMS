@@ -30,11 +30,13 @@ final class NotificationWorker
         try {
             $this->db->exec("UPDATE scheduled_job_executions SET status = 'failed', finished_at = CURRENT_TIMESTAMP,
                 details = 'Recovered interrupted notification worker'
-                WHERE status = 'running' AND job_name IN ('report_reminder','weekly_reporting','notification_delivery','email_delivery')");
+                WHERE status = 'running' AND job_name IN ('report_reminder','weekly_reporting','notification_delivery','email_delivery','leave_years')");
             $config = (new SystemConfiguration($this->db))->configuration();
             $notifications = new Notifications($this->db);
             $slot = $now->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:00');
             return [
+                'leave_years' => $this->job('leave_years',$slot,
+                    fn () => (new EmployeeLeaveCalendar($this->db))->initializeYear((int)$now->format('Y'),$limit)),
                 'weekly_reporting' => $this->job('weekly_reporting',$slot,
                     fn () => (new WeeklyReminders($this->db,$notifications))->run($now,$config)),
                 'report_reminder' => $this->job('report_reminder', $slot,

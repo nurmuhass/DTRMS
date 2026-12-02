@@ -49,15 +49,14 @@ $stats = $result['stats'];
     <?php foreach ([
         'Submitted reports' => $stats['submitted'], 'Pending supervisor' => $stats['pending_supervisor'],
         'Pending HR' => $stats['pending_hr'], 'HR approved' => $stats['approved'], 'Returned' => $stats['returned'],
-        'Recorded work duration' => recorded_work_duration($stats['minutes']), 'Late from assessed arrivals' => $stats['late'] . ' / ' . $stats['assessed'],
+        'Recorded work duration' => recorded_work_duration($stats['minutes']),
     ] as $label => $value): ?>
         <div class="staff-stat card"><span><?= e($label) ?></span><strong><?= e((string) $value) ?></strong></div>
     <?php endforeach; ?>
 </section>
 <div class="analytics-charts" data-report-charts="<?= e(json_encode($data['charts'], JSON_THROW_ON_ERROR)) ?>">
     <?php foreach (['daily' => 'Daily submission trend', 'monthly' => 'Monthly submission trend',
-        'departments' => 'Departmental submission and missing counts', 'pending' => 'Pending report analysis',
-        'arrival' => 'Staff-entered arrival times'] as $chart => $label): ?>
+        'departments' => 'Departmental submission and missing counts', 'pending' => 'Pending report analysis'] as $chart => $label): ?>
         <section class="card"><h2><?= e($label) ?></h2><div class="analytics-canvas"><canvas data-chart="<?= e($chart) ?>" role="img" aria-label="<?= e($label) ?>"></canvas></div></section>
     <?php endforeach; ?>
 </div>
@@ -93,7 +92,7 @@ $stats = $result['stats'];
 </section>
 <section class="card staff-panel">
     <h2>Attendance summary</h2>
-    <p class="intro">Times are staff-entered. Late arrivals exceed the current official start time plus grace. Overnight records are excluded from lateness assessments.</p>
+    <p class="intro">The entry timestamp records when the report was opened. The system records same-day end times at submission. Staff enter historical end times.</p>
     <?php $table = ['caption' => 'Latest submitted attendance records', 'headers' => \Dtrms\Services\ReportExports::ATTENDANCE_HEADS,
         'rows' => array_slice($result['attendance'], 0, 50)]; require $directory . '/components/table.php'; ?>
     <?php if (count($result['attendance']) > 50): ?><p>Showing the first 50 attendance records.</p><?php endif; ?>

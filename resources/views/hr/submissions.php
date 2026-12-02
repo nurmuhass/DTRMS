@@ -79,7 +79,7 @@ $selected = ['period' => $period['mode'], 'week' => $period['week'], 'month' => 
 <div class="table-scroll" role="region" tabindex="0" aria-label="Staff submission compliance">
     <table class="hr-table">
         <thead><tr><th scope="col">Staff name</th><th scope="col">Staff ID</th><th scope="col">Department</th><th scope="col">Supervisor</th>
-            <th scope="col">Selected work dates</th><th scope="col">Approved leave exemptions</th>
+            <th scope="col">Selected work dates</th><th scope="col">Approved leave exemptions</th><th scope="col">Approved absence exemptions</th>
             <th scope="col">Expected</th><th scope="col">Submitted</th><th scope="col">Outstanding</th><th scope="col">Schedule status</th>
             <th scope="col">Compliance</th><th scope="col">Status</th><th scope="col">Report approvals</th></tr></thead>
         <tbody>
@@ -88,7 +88,7 @@ $selected = ['period' => $period['mode'], 'week' => $period['week'], 'month' => 
                     <?php if (!$row['is_active']): ?><small>Inactive</small><?php endif; ?></th>
                     <td><?= e($row['staff_id'] ?? '—') ?></td><td><?= e($row['department'] ?? '—') ?></td><td><?= e($row['supervisor'] ?? '—') ?></td>
                     <td><?= e($row['selected_dates'] ?? '—') ?><?php if ($row['passed_dates']): ?><br><small>Passed <?= e($row['passed_dates']) ?></small><?php endif; ?></td>
-                    <td><?= e($row['exemption_dates'] ?? '—') ?></td>
+                    <td><?= e($row['exemption_dates'] ?? '—') ?></td><td><?= e($row['absence_dates'] ?? '—') ?></td>
                     <td><?= $row['missing_weeks'] && !$row['confirmed_weeks'] && !$row['expected'] ? 'Not set' : (int) $row['expected'] ?></td>
                     <td><?= (int) $row['actual'] ?> <small>(<?= (int) $row['submitted'] ?> matched)</small></td>
                     <td><?= (int) $row['outstanding'] ?> <small>(<?= (int) $row['due_outstanding'] ?> due)</small></td>
@@ -100,7 +100,7 @@ $selected = ['period' => $period['mode'], 'week' => $period['week'], 'month' => 
                     <td><?= (int) $row['approved'] ?> HR approved<?php if ($row['returned']): ?> · <?= (int) $row['returned'] ?> returned<?php endif; ?></td>
                 </tr>
             <?php endforeach; ?>
-            <?php if (!$data['listing']['rows']): ?><tr><td colspan="13">No staff match these filters.</td></tr><?php endif; ?>
+            <?php if (!$data['listing']['rows']): ?><tr><td colspan="14">No staff match these filters.</td></tr><?php endif; ?>
         </tbody>
     </table>
 </div>

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-function concurrentReview(PDO $db, int $staff, int $reviewer, array $report, string $stage): array
+function concurrentReview(PDO $db, int $staff, int $reviewer, array $report, string $stage, ?int $secondReviewer = null, string $secondDecision = 'approved'): array
 {
     $processes = [];
     try {
@@ -10,8 +10,8 @@ function concurrentReview(PDO $db, int $staff, int $reviewer, array $report, str
         $lock->execute([$staff]);
         $lock->fetchColumn();
         for ($index = 0; $index < 2; $index++) {
-            $process = proc_open([PHP_BINARY, __DIR__ . '/review-worker.php', (string) $reviewer,
-                (string) $report['id'], (string) $report['lock_version'], $stage], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            $process = proc_open([PHP_BINARY, __DIR__ . '/review-worker.php', (string) ($index === 0 ? $reviewer : ($secondReviewer ?? $reviewer)),
+                (string) $report['id'], (string) $report['lock_version'], $stage, $index === 0 ? 'approved' : $secondDecision], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
             expect(is_resource($process), 'start concurrent review worker');
             $processes[] = [$process, $pipes];
             expect(trim((string) fgets($pipes[1])) === 'ready', 'review worker opened its database connection');

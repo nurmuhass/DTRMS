@@ -4,6 +4,7 @@
     <?php if ($user): ?>
         <div class="hr-actions">
             <a href="/hr-manager/staff/access?id=<?= $id ?>">Account access</a>
+            <a href="/hr-manager/positions/assign?id=<?= $id ?>">Position and entitlements</a>
             <?php if ($user['role_code'] === 'staff'): ?><a href="/hr-manager/staff/supervisor?id=<?= $id ?>">Supervisor assignment</a><?php endif; ?>
         </div>
     <?php endif; ?>
@@ -19,6 +20,25 @@
             <label for="name">Full name</label>
             <input id="name" name="name" value="<?= e($values['name'] ?? '') ?>" maxlength="150" required>
         </div>
+        <?php if ($data['managedPosition']): ?>
+            <div class="form-field"><label>Managed position</label>
+                <p><?= e($data['managedPosition']['name']) ?></p>
+                <a href="/hr-manager/positions/assign?id=<?= $id ?>">View category, allowance and history</a>
+            </div>
+        <?php else: ?>
+        <div class="form-field">
+            <label for="leave-grade">Leave entitlement category</label>
+            <select id="leave-grade" name="leave_grade">
+                <?php foreach (\Dtrms\Services\EmployeeLeaveCalendar::GRADES as $grade => $label): ?>
+                    <option value="<?= e($grade) ?>"<?= ($values['leave_grade'] ?? 'junior') === $grade ? ' selected' : '' ?>><?= e($label) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="form-field">
+            <label for="job_title">Position (optional)</label>
+            <input id="job_title" name="job_title" value="<?= e($values['job_title'] ?? '') ?>" maxlength="120">
+        </div>
+        <?php endif; ?>
         <div class="form-field">
             <label for="email">Institutional email</label>
             <input type="email" id="email" name="email" value="<?= e($values['email'] ?? '') ?>" maxlength="254" required>

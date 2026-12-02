@@ -104,6 +104,12 @@ final class StaffLeaveManagement
                 'Before leave decision (record ' . $id . ').',false);
             $overlapAllowed = null;
             if ($decision === 'approve') {
+                $employeeRequest = $this->leaves->query("SELECT id FROM employee_leave_requests
+                    WHERE user_id=? AND stage NOT IN ('rejected','cancelled') AND start_date<=? AND end_date>=? LIMIT 1 FOR UPDATE",
+                    [$staff,$row['end_date'],$row['start_date']])->fetchColumn();
+                if ($employeeRequest) {
+                    throw new DomainException('These dates are already covered by an employee leave application. Review that application first.', 409);
+                }
                 $overlap = $this->leaves->query("SELECT id FROM staff_leaves WHERE user_id = ? AND id <> ? AND status = 'approved'
                     AND start_date <= ? AND end_date >= ? LIMIT 1 FOR UPDATE",
                     [$staff, $id, $row['end_date'], $row['start_date']])->fetchColumn();
@@ -116,6 +122,9 @@ final class StaffLeaveManagement
             } else {
                 $this->leaves->query('UPDATE staff_leaves SET status = ?, decision_note = ?,
                     lock_version = lock_version + 1 WHERE id = ?', [$status, $note, $id]);
+            }
+            if ($status==='approved') {
+                (new LeaveReportConflicts($this->db))->forPeriod($staff,$row['start_date'],$row['end_date'],(int)$actor['id'],$now);
             }
             $this->audit('staff_leave_' . $status, $actor, $staff, $id, [
                 'previous'=>['status'=>$row['status'],'start'=>$row['start_date'],'end'=>$row['end_date']],
@@ -135,6 +144,9 @@ final class StaffLeaveManagement
             throw new DomainException('Leave record unavailable.', 404);
         }
         $this->leaves->query('SELECT id FROM users WHERE id = ? FOR UPDATE', [$staff])->fetchColumn();
+        if ($this->leaves->query('SELECT 1 FROM employee_leave_requests WHERE approved_leave_id=?', [$id])->fetchColumn()) {
+            throw new DomainException('Manage this record from the employee leave application.', 409);
+        }
         $row = $this->leaves->query('SELECT * FROM staff_leaves WHERE id = ? AND user_id = ? FOR UPDATE', [$id, $staff])->fetch();
         if (!$row || !is_string($version) || (string) $row['lock_version'] !== $version) {
             throw new DomainException('This leave changed. Reload the record before continuing.', 409);

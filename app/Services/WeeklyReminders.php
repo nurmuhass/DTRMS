@@ -19,6 +19,7 @@ final class WeeklyReminders
 
     public function run(DateTimeImmutable $now,array $policy): array
     {
+        $now = $now->setTimezone(new \DateTimeZone('Africa/Lagos'));
         $schedules=new WeeklySchedules($this->db);
         $locked=$schedules->lockStarted($now);
         $finalized=(new WeeklyResults($this->db))->finalize($now);
@@ -29,6 +30,11 @@ final class WeeklyReminders
         $monitor=new SubmissionMonitoring($this->db,new StaffWorkSchedules($this->db),$policy['report_deadline']);
         $queued=Database::transaction($this->db,function () use ($now,$week,$monitor,$schedules): int {
             $count=0;
+            $active = $this->db->prepare('SELECT is_active FROM users WHERE id=? FOR UPDATE');
+            $confirmed = $this->db->prepare("SELECT id FROM staff_weekly_schedules WHERE user_id=? AND week_start=?
+                AND status IN ('submitted','approved','locked') FOR SHARE");
+            $previousReminder = $this->db->prepare("SELECT 1 FROM notification_events WHERE user_id=?
+                AND type='weekly_schedule_missing' AND schedule_week=? LIMIT 1 FOR SHARE");
             foreach ([$week->modify('-7 days'),$week,$week->modify('+7 days')] as $selected) {
                 $key=$selected->format('Y-m-d');
                 if ($key<$schedules->start()) {
@@ -52,7 +58,25 @@ final class WeeklyReminders
                             $row['outstanding']>0 && !$future && (int)$now->format('N')>=6 => 'weekly_reports_pending',
                             default=>null,
                         };
-                        if ($event) {
+                        if ($event === 'weekly_schedule_missing') {
+                            $user = (int) $row['id'];
+                            $active->execute([$user]);
+                            $confirmed->execute([$user, $key]);
+                            if (!$active->fetchColumn() || $confirmed->fetchColumn()) {
+                                continue;
+                            }
+                            if (!$future) {
+                                $previousReminder->execute([$user, $key]);
+                                if ($previousReminder->fetchColumn()) {
+                                    continue;
+                                }
+                            }
+                            $stage = $future ? [5 => 'Reminder', 6 => 'Second reminder', 7 => 'Final reminder'][(int) $now->format('N')] : null;
+                            $count += (int) $this->notifications->publish($user, $event, null,
+                                $future ? $key . ':' . $now->format('Y-m-d') : $key,
+                                message: $stage ? "$stage: Confirm your three workdays for the week starting $key." : null,
+                                scheduleWeek: $key);
+                        } elseif ($event) {
                             $count+=(int)$this->notifications->publish((int)$row['id'],$event,null,$key);
                         }
                     }

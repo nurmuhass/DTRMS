@@ -32,7 +32,7 @@ p { margin: 0 0 5pt; }
         <?php endforeach; ?><?php if (count($pair) < 2): ?><td></td><?php endif; ?></tr>
     <?php endforeach; ?>
 </table>
-<p class="note">Attendance times were entered by the staff member.</p>
+<p class="note">The entry timestamp records when the report was opened. The system records same-day end times at submission. Staff enter historical end times.</p>
 <h2>Daily work</h2>
 <?php foreach ($work as [$label, $value]): ?>
     <h3><?= e($label) ?></h3><p class="content"><?= e($value === '' || $value === null ? '—' : $value) ?></p>

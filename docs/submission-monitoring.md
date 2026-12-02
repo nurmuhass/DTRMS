@@ -42,3 +42,12 @@ The regression suite covers cutoff boundaries, an ISO year change, different sch
 ## Filtered Excel roster
 
 Choose Schedule Not Submitted and apply the filters to list staff with missing schedules. Sort the roster by staff name, outstanding count or compliance. HR Managers with report export permission can download the full filtered roster across all pages. The workbook contains selected dates, approved leave exemptions, submission counts, compliance and approval totals. Each successful download records the selected period, filters and row count in the audit log. Exports above 2,000 rows require narrower filters.
+
+
+## Supervisor-reported scheduled-day absences
+
+Open **Scheduled-day absences** from the supervisor dashboard. Select a currently assigned staff member and their scheduled date, then send the reason and optional note to HR. The original supervisor can edit or cancel a pending request. HR reviewers can read the queue. HR users also need the existing HR decision permission to approve, reject, review a conflict, or cancel an approved request.
+
+Only approval creates an exemption. The exemption affects one staff member and one date. Approved leave and absence exemptions cannot subtract the same date twice. A submitted report removes the absence deduction for its own date and generates an HR conflict notice. Existing reporting cutoffs still determine whether the report receives compliance credit. HR can acknowledge the conflict with a comment. Decisions and changes to expected totals are kept in the audit record.
+
+Apply the two November 30 migrations before enabling the updated code. Deploy the notification queue and compliance workers with the same application release. A database account with explicitly scoped grants needs SELECT, INSERT and UPDATE on staff_absence_requests and permission to read notification_events and the associated audit logs. The feature uses in-app notifications.

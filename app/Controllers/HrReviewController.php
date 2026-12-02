@@ -19,13 +19,16 @@ final class HrReviewController
         private HrReviews $reviews,
         private StaffReports $staffReports,
         private HrApproval $approval,
-        private BrowserSession $browser
+        private BrowserSession $browser,
+        private DutyScheduleOverview $dutySchedule
     ) {
     }
 
     public function dashboard(array $actor): string
     {
-        return $this->view($actor, 'dashboard', 'HR reporting dashboard', $this->reviews->dashboard());
+        return $this->view($actor, 'dashboard', 'HR reporting dashboard', $this->reviews->dashboard() + [
+            'dutySchedule' => $this->dutySchedule->forDashboard($actor, $actor['role_code'] === 'hr_officer' ? '/hr-officer' : '/hr'),
+        ]);
     }
 
     public function queue(array $actor): string
@@ -72,9 +75,11 @@ final class HrReviewController
         $reportId = (int) $report['id'];
         return $this->view($actor, 'report', 'HR report review', [
             'report' => $report, 'revisions' => $this->staffReports->revisions($staff, $reportId),
-            'approvals' => $this->staffReports->approvals($staff, $reportId),
+            'approvals' => $this->staffReports->approvals($staff, $reportId, true),
             'canDecide' => Access::permits($actor, HrReviews::DECIDE, HrReviews::ROLES)
                 && (int) $actor['id'] !== $staff && $this->reviews->awaitingRevision($reportId) > 0,
+            'entryCorrections' => $this->reviews->entryCorrections($reportId),
+            'canCorrectEntry' => !empty($report['entry_opened_at']) && Access::permits($actor,HrReviews::DECIDE,HrReviews::ROLES),
             'comments' => $comments, 'commentLimit' => ApprovalDecision::COMMENT_LIMIT, 'error' => $error,
         ]);
     }
@@ -103,6 +108,21 @@ final class HrReviewController
             http_response_code($status === 409 ? 409 : 422);
             return $this->detail($actor, $error->getMessage(),
                 is_string($comments) && strlen($comments) <= 16000 && mb_check_encoding($comments, 'UTF-8') ? $comments : '');
+        }
+    }
+
+    public function correctEntry(array $actor): string
+    {
+        if (!Access::permits($actor,HrReviews::READ,HrReviews::ROLES)) {
+            return $this->unavailable(403,'You do not have permission to review reports.');
+        }
+        try {
+            $this->approval->correctEntry((int) $actor['id'],self::id(),$_POST['entry_time'] ?? null,$_POST['reason'] ?? null);
+            $_SESSION['hr_review_notice'] = 'Entry time correction recorded.';
+            return Access::redirect('/hr/reports/view?id=' . self::id());
+        } catch (DomainException $error) {
+            http_response_code($error->getCode() ?: 422);
+            return $this->detail($actor,$error->getMessage());
         }
     }
 

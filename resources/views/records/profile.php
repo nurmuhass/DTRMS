@@ -51,7 +51,7 @@ $back = match ($data['scope']) {
 </div>
 <section class="staff-stats" aria-label="Selected period compliance">
     <?php foreach (['expected' => 'Expected', 'actual' => 'Submitted', 'submitted' => 'Submitted for due dates', 'outstanding' => 'Outstanding',
-        'approved' => 'HR approved', 'exempt_days' => 'Approved leave exemptions', 'percentage' => 'Compliance'] as $key => $label): ?>
+        'approved' => 'HR approved', 'exempt_days' => 'Approved leave exemptions', 'absence_days' => 'Approved absence exemptions', 'percentage' => 'Compliance'] as $key => $label): ?>
         <div class="card staff-stat"><span><?= e($label) ?></span><strong><?= $key === 'percentage'
             ? ($current[$key] === null ? 'N/A' : e((string) $current[$key]) . '%') : (int) $current[$key] ?></strong></div>
     <?php endforeach; ?>
@@ -81,30 +81,32 @@ $back = match ($data['scope']) {
     </section>
 <?php endforeach; ?>
 <section class="card staff-panel">
-    <h2>Daily submissions and staff-entered attendance</h2>
+    <h2>Daily submissions and recorded work times</h2>
     <p class="intro"><?= (int) $data['attendance']['count'] ?> reports with recorded duration ·
         <?= e(recorded_work_duration((int) $data['attendance']['minutes'])) ?> recorded</p>
     <div class="table-scroll" role="region" tabindex="0" aria-label="Daily submissions and attendance">
         <table class="hr-table">
             <thead><tr><th scope="col">Reporting date</th><th scope="col">Report</th><th scope="col">Last submitted</th>
                 <th scope="col">Department</th><th scope="col">Approval status</th>
-                <th scope="col">Arrival</th><th scope="col">Started</th><th scope="col">Ended</th><th scope="col">Duration</th></tr></thead>
+                <th scope="col">System-recorded entry</th><th scope="col">Ended</th><th scope="col">Duration</th></tr></thead>
             <tbody>
                 <?php foreach ($data['reports'] as $report): ?>
                     <tr><td><?= e($report['report_date']) ?></td><th scope="row">
                         <?php if ($data['dailyLink'] !== null): ?><a href="<?= e($data['dailyLink'] . (int) $report['id']) ?>"><?= e(report_reference($report)) ?></a>
                         <?php else: ?><?= e(report_reference($report)) ?><?php endif; ?>
-                    </th><td><?= e(report_timestamp($report['submitted_at'])) ?></td>
+                    </th><td><?= e(report_timestamp($report['submitted_at'])) ?>
+                        <?php if ($timing = report_timing_label($report)): ?><br><?= e($timing) ?><?php endif; ?>
+                    </td>
                     <td><?= e($report['department'] ?? '—') ?></td><td><?php $status = $report['status']; require $directory . '/staff/status.php'; ?></td>
-                    <td><?= e(report_clock($report['arrival_time'])) ?></td><td><?= e(report_clock($report['work_start_time'])) ?></td>
+                    <td><?= e(report_timestamp($report['entry_corrected_at'] ?? $report['entry_opened_at'])) ?></td>
                     <td><?= e(report_clock($report['work_end_time'])) ?></td><td><?= $report['working_minutes'] === null
                         ? '—' : e(recorded_work_duration((int) $report['working_minutes'])) ?></td></tr>
                 <?php endforeach; ?>
-                <?php if (!$data['reports']): ?><tr><td colspan="9">No daily submissions in this period.</td></tr><?php endif; ?>
+                <?php if (!$data['reports']): ?><tr><td colspan="8">No daily submissions in this period.</td></tr><?php endif; ?>
             </tbody>
         </table>
     </div>
-    <p class="intro">Returned reports remain submitted and require correction. Attendance times are entered by staff.</p>
+    <p class="intro">Returned reports remain submitted and require correction. The entry timestamp records when the report was opened.</p>
 </section>
 <section class="card staff-panel">
     <?php $table = ['caption' => 'Approval history', 'headers' => ['Report', 'Revision', 'Stage', 'Decision', 'Reviewer', 'Recorded at'],

@@ -36,6 +36,8 @@ socket.addEventListener('message', ({ data }) => {
         else promise.resolve(message.result);
     } else if (message.method === 'Page.loadEventFired') {
         loaded?.();
+    } else if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') {
+        exceptions.push(message.params.args.map(argument => argument.value ?? argument.description).join(' '));
     } else if (message.method === 'Runtime.exceptionThrown') {
         exceptions.push(message.params.exceptionDetails.text);
     }
@@ -63,17 +65,17 @@ async function navigate(path) {
     await ready;
 }
 async function evaluate(expression) {
-    const response = await send('Runtime.evaluate', { expression, returnByValue: true });
+    const response = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     assert(!response.exceptionDetails, 'test evaluated successfully');
     return response.result.value;
 }
 
 const rolePages = {
-    staff: ['/staff', '/staff/schedule', '/staff/reports', '/staff/reports/edit', '/notifications', '/reports/staff-record'],
-    supervisor: ['/supervisor', '/supervisor/reports', '/supervisor/history'],
-    hr_officer: ['/hr-officer', '/hr/reports', '/hr/reports/approved'],
+    staff: ['/staff', '/staff/schedule', '/staff/reports', '/staff/reports/edit', '/absences', '/notifications', '/reports/staff-record', '/leave', '/leave/apply'],
+    supervisor: ['/supervisor', '/supervisor/reports', '/supervisor/history', '/supervisor/weekly-schedules', '/absences'],
+    hr_officer: ['/hr-officer', '/hr/reports', '/hr/reports/approved', '/absences', '/hr-officer/weekly-schedules'],
     hr_manager: ['/hr-manager', '/hr-manager/staff', '/hr-manager/departments', '/hr-manager/weekly-schedules',
-        '/hr-manager/submissions', '/hr-manager/leaves?mode=calendar', '/reports/analytics'],
+        '/hr-manager/submissions', '/absences', '/hr-manager/leaves?mode=calendar', '/reports/analytics', '/leave/review', '/leave/policies', '/hr-manager/positions', '/leave/balances'],
     admin: ['/administration', '/administration/settings', '/administration/roles'],
 };
 
@@ -108,6 +110,29 @@ try {
                 assert.equal(state.status, 200, JSON.stringify({ path, state }));
                 assert(state.heading && !/denied|server error|page not found/i.test(state.heading), JSON.stringify({ path, state }));
                 assert(state.content <= state.width + 1, JSON.stringify({ path, width, state }));
+                if (['/supervisor', '/hr-manager', '/hr-officer'].includes(path)) {
+                    assert(await evaluate(`(() => {
+                        const overview = document.querySelector('#duty-schedule');
+                        return overview && overview.scrollWidth <= overview.clientWidth + 1
+                            && overview.querySelectorAll('[aria-label="Schedule week shortcuts"] a').length === 3
+                            && !!overview.querySelector('[data-duty-staff] a[href*="weekly-schedules?staff="]');
+                    })()`), 'duty schedule has week navigation, individual access and fits the viewport');
+                }
+                if (path === '/leave/apply') {
+                    assert(await evaluate(`(async () => {
+                        document.querySelector('#leave-type').value = 'maternity';
+                        document.querySelector('#leave-start').value = '2027-03-08';
+                        const end = document.querySelector('#leave-end');
+                        end.value = '2027-03-14';
+                        end.dispatchEvent(new Event('change'));
+                        const output = document.querySelector('[data-leave-days]');
+                        for (let attempt = 0; attempt < 30; attempt++) {
+                            if (output.textContent.includes('working days requested') && output.textContent.includes('7 calendar days')) return true;
+                            await new Promise(resolve => setTimeout(resolve,100));
+                        }
+                        return false;
+                    })()`), 'leave form renders the backend workday and calendar-day preview');
+                }
                 layouts++;
             }
             if (width === 1440) {

@@ -5,6 +5,7 @@
     <a href="/hr-manager/staff/import"<?= $view === 'hr/import' ? ' aria-current="page"' : '' ?>>Import staff</a>
     <a href="/hr-manager/weekly-schedules">Weekly schedules</a>
     <a href="/hr-manager/leaves"<?= in_array($view, ['hr/leaves', 'hr/leave-form', 'hr/leave-detail'], true) ? ' aria-current="page"' : '' ?>>Staff leave</a>
+    <a href="/hr-manager/positions"<?= str_starts_with($view,'hr/position') ? ' aria-current="location"' : '' ?>>Positions and leave policy</a>
     <a href="/hr-manager/submissions"<?= str_starts_with($view, 'hr/submission') || in_array($view, ['hr/work-holidays', 'records/profile'], true) ? ' aria-current="location"' : '' ?>>Submission monitoring</a>
     <?php if (\Dtrms\Middleware\Access::permits($data['principal'], 'hr_review_reports', 'hr_manager')): ?><a href="/hr">HR reports</a><?php endif; ?>
 </nav>

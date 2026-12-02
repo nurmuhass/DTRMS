@@ -4,17 +4,26 @@ $weekKey = $week->format('o-\WW');
 $from = $week->format('Y-m-d');
 $row = $data['row'];
 $path = $data['path'];
-$actionPath = $path . '?' . http_build_query(['week'=>$weekKey]+($data['hr'] ? ['staff'=>$data['id']] : []));
+$actionPath = $path . '?' . http_build_query(['week'=>$weekKey]+($data['managed'] ? ['staff'=>$data['id']] : []));
 ?>
-<div class="hr-heading"><h1><?= e($data['title']) ?></h1><a href="<?= $data['hr'] ? '/hr-manager/submissions' : '/staff' ?>">Back to dashboard</a></div>
+<div class="hr-heading"><h1><?= e($data['title']) ?></h1><a href="<?= e($data['dashboard']) ?>">Back to dashboard</a></div>
 <?php if ($data['error']): ?><p class="alert hr-error" role="alert"><?= e($data['error']) ?></p><?php endif; ?>
 <?php if ($data['message']): ?><p class="alert hr-notice" role="status"><?= e($data['message']) ?></p><?php endif; ?>
+<?php if ($data['managed']): ?>
 <form class="card hr-filters" method="get" action="<?= e($path) ?>">
-    <?php if ($data['hr']): ?>
+    <input type="hidden" name="week" value="<?= e($weekKey) ?>">
+    <div class="form-field"><label for="weekly-search">Search by staff name or ID</label>
+        <input type="search" id="weekly-search" name="q" maxlength="100" value="<?= e($data['search']) ?>"></div>
+    <button class="button button-secondary">Search staff</button>
+</form>
+<?php endif; ?>
+<form class="card hr-filters" method="get" action="<?= e($path) ?>">
+    <?php if ($data['managed']): ?>
+        <input type="hidden" name="q" value="<?= e($data['search']) ?>">
         <div class="form-field"><label for="weekly-staff">Staff member</label><select name="staff" id="weekly-staff" required>
             <option value="">Choose staff</option>
             <?php foreach($data['staff'] as $person): ?>
-                <option value="<?= (int)$person['id'] ?>"<?= (int)$person['id']===$data['id']?' selected':'' ?>><?= e($person['name'].' · '.$person['staff_id']) ?></option>
+                <option value="<?= (int)$person['id'] ?>"<?= (int)$person['id']===$data['id']?' selected':'' ?>><?= e($person['name'].' · '.$person['staff_id'].' · '.($person['department'] ?? 'Unassigned')) ?></option>
             <?php endforeach; ?>
         </select></div>
     <?php endif; ?>
@@ -23,7 +32,11 @@ $actionPath = $path . '?' . http_build_query(['week'=>$weekKey]+($data['hr'] ? [
 </form>
 <?php if ($data['id']): ?>
     <section class="card staff-panel">
-        <h2><?= e($week->format('d M Y') . ' – ' . $week->modify('+6 days')->format('d M Y')) ?></h2>
+        <h2><?= e($data['person']['name'] . ' · ' . ($data['person']['department'] ?? 'Unassigned department')) ?></h2>
+        <p>Week beginning <?= e($week->format('d M Y')) ?> · Week ending <?= e($week->modify('+6 days')->format('d M Y')) ?></p>
+        <?php if ($data['lastModified']): ?>
+            <p>Last modified by <?= e($data['lastModified']['name']) ?> · <?= e(report_timestamp($data['lastModified']['created_at'])) ?></p>
+        <?php endif; ?>
         <p><strong><?= e($data['effectiveStatus'] ? ucfirst($data['effectiveStatus']) : 'Schedule Not Submitted') ?></strong></p>
         <?php if ($row && $row['days']): ?><p>Selected dates <?= e(implode(', ',$row['days'])) ?></p><?php endif; ?>
         <p class="intro">Weekly deadline <?= e(\Dtrms\Services\WeeklyCompliance::deadline($week)->format('l, d M Y \a\t H:i T')) ?>.</p>
@@ -37,15 +50,16 @@ $actionPath = $path . '?' . http_build_query(['week'=>$weekKey]+($data['hr'] ? [
                         <?= e($day->format('l, d M')) ?></label>
                 <?php endfor; ?>
             </fieldset>
-            <?php if ($data['hr']): ?>
+            <p class="intro">Approved leave and absence exemptions adjust expected reports separately.</p>
+            <?php if ($data['managed']): ?>
                 <div class="form-field"><label for="weekly-reason">Reason</label><textarea id="weekly-reason" name="reason" maxlength="500" required></textarea></div>
                 <div class="report-actions">
-                    <button class="button" name="action" value="correct" data-confirm="Record this HR schedule correction?">Correct schedule</button>
-                    <?php if ($row && in_array($row['status'],\Dtrms\Models\WeeklySchedules::CONFIRMED,true)): ?>
+                    <button class="button" name="action" value="correct" data-confirm="Save this schedule change?">Save schedule</button>
+                    <?php if ($data['hr'] && $row && in_array($row['status'],\Dtrms\Models\WeeklySchedules::CONFIRMED,true)): ?>
                         <button class="button button-secondary" name="action" value="approve">Approve schedule</button>
                         <button class="button button-secondary" name="action" value="unlock">Record unlock authorization</button>
                     <?php endif; ?>
-                    <?php if ($row && $row['status']!=='cancelled'): ?>
+                    <?php if ($data['hr'] && $row && $row['status']!=='cancelled'): ?>
                         <button class="button button-secondary" name="action" value="cancel" data-confirm="Cancel this schedule?">Cancel schedule</button>
                     <?php endif; ?>
                 </div>
@@ -66,7 +80,18 @@ $actionPath = $path . '?' . http_build_query(['week'=>$weekKey]+($data['hr'] ? [
                     ?>
                     <li><div><strong><?= e(ucfirst(str_replace('_',' ',substr($event['event'],strlen('weekly_schedule_'))))) ?></strong>
                         <span><?= e(($event['name'] ?? 'Scheduled worker') . ' · ' . report_timestamp($event['created_at'])) ?></span>
+                        <?php if (!empty($meta['actor_role'])): ?><p>Role <?= e(ucwords(str_replace('_',' ',$meta['actor_role']))) ?></p><?php endif; ?>
                         <p><?= e($meta['reason'] ?? '') ?></p>
+                        <?php if ($data['hr'] && !empty($meta['new']['affected_report_ids'])): ?>
+                            <p><strong>HR review required</strong> · Submitted reports on removed dates were retained.</p>
+                            <ul>
+                                <?php foreach ($meta['new']['affected_report_ids'] as $report): ?>
+                                    <li><?php if ($data['principal']['role_code'] === 'hr_manager' && in_array('hr_review_reports',$data['principal']['permissions'],true)): ?>
+                                        <a href="/hr-manager/submissions/report?staff=<?= (int) $data['id'] ?>&amp;id=<?= (int) $report ?>">Report <?= (int) $report ?></a>
+                                    <?php else: ?>Report <?= (int) $report ?><?php endif; ?></li>
+                                <?php endforeach; ?>
+                            </ul>
+                        <?php endif; ?>
                         <?php if (!empty($meta['previous']['days'])): ?><p>Previous dates <?= e(implode(', ',$meta['previous']['days'])) ?></p><?php endif; ?>
                         <?php if (!empty($meta['new']['days'])): ?><p>Recorded dates <?= e(implode(', ',$meta['new']['days'])) ?></p><?php endif; ?>
                     </div></li>

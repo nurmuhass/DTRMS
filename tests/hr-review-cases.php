@@ -7,7 +7,7 @@ $hrQueue = '/hr/reports';
 $managerId = (int) $db->query("SELECT id FROM users WHERE email = 'hr_manager@example.test'")->fetchColumn();
 $managerForm = $hr->request($hrReviewPath, 200);
 $managerCsrf = $managerForm->csrf();
-expect($managerForm->contains('Corrected submission accepted') && $managerForm->contains('4 h 45 min')
+expect($managerForm->contains('Corrected submission accepted') && $managerForm->contains('Backdated report')
     && $managerForm->contains('Corrected overnight content') && $managerForm->contains('Approved at'), 'HR sees supervisor identity, comments, work and times');
 expect($hr->request('/hr', 200)->contains('Departmental submission statistics'), 'organizational report dashboard');
 expect($officerBrowser->request($hrQueue . '?name=Portal&date=' . $yesterday, 200)->contains($nightReference), 'officer can view eligible reports');

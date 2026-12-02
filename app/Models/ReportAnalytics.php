@@ -21,20 +21,20 @@ final class ReportAnalytics
         $args = $reportId === null ? [$filters->from, $filters->until] : [$reportId];
         $this->scope($scope, $actor, $where, $args);
         if ($reportId === null) {
-            $this->dimensions($filters, ['department' => 'r.department_id', 'staff' => 'u.id', 'supervisor' => 'a.supervisor_id'], $where, $args);
+            $this->dimensions($filters, ['department' => 'r.department_id', 'staff' => 'u.id'], $where, $args);
         }
 
         $source = ' FROM daily_reports r JOIN users u ON u.id = r.staff_id JOIN departments d ON d.id = r.department_id
             LEFT JOIN supervisor_assignments a ON a.current_staff_id = u.id
-            LEFT JOIN users supervisor ON supervisor.id = a.supervisor_id';
+            LEFT JOIN department_supervisors primary_assignment ON primary_assignment.active_primary=u.department_id
+            LEFT JOIN users supervisor ON supervisor.id = COALESCE(a.supervisor_id,primary_assignment.supervisor_id)';
         $whereSql = ' WHERE ' . implode(' AND ', $where);
         $fields = $reportId === null
-            ? 'r.id, r.report_date, r.reference_number, r.staff_id, r.department_id, r.status'
+            ? 'r.id, r.report_date, r.reference_number, r.staff_id, r.department_id, r.status, r.entry_opened_at, r.entry_corrected_at, r.submission_timing, r.first_submitted_at, r.submitted_at'
             : 'r.*';
         $rows = $this->query('SELECT ' . $fields . ', u.name AS staff_name, u.staff_id AS staff_code, d.name AS department_name,
-            supervisor.name AS supervisor_name, a.supervisor_id, v.working_minutes AS recorded_minutes,
-            JSON_UNQUOTE(JSON_EXTRACT(v.snapshot, \'$.arrival_time\')) AS recorded_arrival,
-            JSON_UNQUOTE(JSON_EXTRACT(v.snapshot, \'$.overnight\')) AS recorded_overnight,
+            supervisor.name AS supervisor_name, supervisor.id AS supervisor_id, IF(r.entry_corrected_at IS NOT NULL OR v.id IS NULL,r.working_minutes,v.working_minutes) AS recorded_minutes,
+            IF(v.id IS NULL,r.work_end_time,NULLIF(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot, \'$.work_end_time\')),\'null\')) AS recorded_end_time,
             EXISTS (SELECT 1 FROM report_approvals pa WHERE pa.report_id = r.id AND pa.stage = \'supervisor\'
                 AND pa.decision = \'approved\' AND pa.revision_number = (
                     SELECT MAX(l.revision_number) FROM report_revisions l WHERE l.report_id = r.id
@@ -53,14 +53,14 @@ final class ReportAnalytics
         $where = ['d.is_active', 'u.staff_id IS NOT NULL', "roles.code = 'staff'"];
         $args = [];
         if ($scope !== 'organization') {
-            $where[] = $scope === 'staff' ? 'u.id = ?' : 'a.supervisor_id = ?';
+            $where[] = $scope === 'staff' ? 'u.id = ?' : 'EXISTS (SELECT 1 FROM effective_staff_supervisors es WHERE es.staff_id=u.id AND es.supervisor_id=?)';
             $args[] = $actor;
         }
-        $this->dimensions($filters, ['department' => 'd.id', 'staff' => 'u.id', 'supervisor' => 'a.supervisor_id'], $where, $args);
+        $this->dimensions($filters, ['department' => 'd.id', 'staff' => 'u.id'], $where, $args);
         $rows = $this->query('SELECT u.id AS staff_id, u.name AS staff_name, u.staff_id AS staff_code,
             d.id AS department_id, d.name AS department_name, u.created_at, u.is_active
             FROM users u JOIN roles ON roles.id = u.role_id JOIN departments d ON d.id = u.department_id
-            LEFT JOIN supervisor_assignments a ON a.current_staff_id = u.id WHERE ' . implode(' AND ', $where)
+            WHERE ' . implode(' AND ', $where)
             . ' ORDER BY d.name, u.name, u.id LIMIT ' . (self::LIMIT + 1), $args);
         if (count($rows) > self::LIMIT) {
             throw new DomainException('The roster exceeds 15,000 staff members. Narrow the department or supervisor filter.');
@@ -124,11 +124,11 @@ final class ReportAnalytics
         }
         if ($scope === 'supervisor') {
             $departments = $this->query('SELECT DISTINCT d.id, d.name FROM departments d
-                WHERE EXISTS (SELECT 1 FROM users u JOIN supervisor_assignments a ON a.current_staff_id = u.id
+                WHERE EXISTS (SELECT 1 FROM users u JOIN effective_staff_supervisors a ON a.staff_id = u.id
                     WHERE u.department_id = d.id AND a.supervisor_id = ?)
-                   OR EXISTS (SELECT 1 FROM daily_reports r JOIN supervisor_assignments a ON a.current_staff_id = r.staff_id
+                   OR EXISTS (SELECT 1 FROM daily_reports r JOIN effective_staff_supervisors a ON a.staff_id = r.staff_id
                     WHERE r.department_id = d.id AND a.supervisor_id = ?) ORDER BY d.name, d.id', [$actor, $actor]);
-            $staff = $this->query('SELECT u.id, u.name FROM users u JOIN supervisor_assignments a ON a.current_staff_id = u.id
+            $staff = $this->query('SELECT u.id, u.name FROM users u JOIN effective_staff_supervisors a ON a.staff_id = u.id
                 WHERE a.supervisor_id = ? ORDER BY u.name, u.id', [$actor]);
             return ['department' => $departments, 'staff' => $staff, 'supervisor' => []];
         }
@@ -145,7 +145,7 @@ final class ReportAnalytics
             $where[] = 'r.staff_id = ?';
             $args[] = $actor;
         } elseif ($scope === 'supervisor') {
-            $where[] = "a.supervisor_id = ? AND r.staff_id <> a.supervisor_id AND r.status <> 'draft'";
+            $where[] = "EXISTS (SELECT 1 FROM effective_staff_supervisors es WHERE es.staff_id=r.staff_id AND es.supervisor_id=? AND es.staff_id<>es.supervisor_id) AND r.status <> 'draft'";
             $args[] = $actor;
         } elseif ($scope === 'organization') {
             $where[] = "r.status <> 'draft'";
@@ -156,6 +156,10 @@ final class ReportAnalytics
 
     private function dimensions(ReportFilters $filters, array $columns, array &$where, array &$args): void
     {
+        if ($filters->dimensions['supervisor'] !== 0) {
+            $where[] = 'EXISTS (SELECT 1 FROM effective_staff_supervisors es WHERE es.staff_id=u.id AND es.supervisor_id=?)';
+            $args[] = $filters->dimensions['supervisor'];
+        }
         foreach ($columns as $key => $column) {
             if ($filters->dimensions[$key] !== 0) {
                 $where[] = $column . ' = ?';

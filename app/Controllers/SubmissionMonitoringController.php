@@ -76,14 +76,14 @@ final class SubmissionMonitoringController
                 (int) $row['actual'], (int) $row['submitted'], (int) $row['outstanding'], (int) $row['due_outstanding'],
                 $row['missing_weeks'] ? 'Schedule Not Submitted' : ($row['schedule_states'] ?? 'Legacy calendar'),
                 $row['percentage'] === null ? null : (float) $row['percentage'],
-                SubmissionMonitoring::STATES[$row['compliance_status']], (int) $row['approved'], (int) $row['returned'],
+                SubmissionMonitoring::STATES[$row['compliance_status']], (int) $row['approved'], (int) $row['returned'], $row['absence_dates'],
             ], $listing['rows']);
             $from = $period['from']->format('Y-m-d');
             $until = $period['until']->format('Y-m-d');
             $workbook = ReportExports::xlsx([['Staff submission monitoring', [
                 'Staff name', 'Staff ID', 'Department', 'Supervisor', 'Selected dates', 'Approved leave exemptions',
                 'Expected', 'Submitted', 'Matched submissions', 'Outstanding', 'Due and outstanding',
-                'Schedule status', 'Compliance (%)', 'Submission status', 'HR approved', 'Returned',
+                'Schedule status', 'Compliance (%)', 'Submission status', 'HR approved', 'Returned', 'Approved absence exemption dates',
             ], $rows, [28, 16, 25, 28, 40, 40]]], "$from to $until");
         } catch (DomainException $error) {
             http_response_code(422);
@@ -131,7 +131,7 @@ final class SubmissionMonitoringController
         }
         return $this->render($actor, 'submission-report', 'Submitted daily report', [
             'staff' => $person, 'report' => $report,
-            'revisions' => $this->reports->revisions($staff, $id), 'approvals' => $this->reports->approvals($staff, $id),
+            'revisions' => $this->reports->revisions($staff, $id), 'approvals' => $this->reports->approvals($staff, $id, true),
         ]);
     }
 

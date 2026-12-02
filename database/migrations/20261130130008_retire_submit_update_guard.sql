@@ -1,0 +1,1 @@
+DROP TRIGGER daily_reports_guard_submit_update;

@@ -37,9 +37,12 @@ final class ReportingSummary
         $periods = $this->schedules->periods(array_column($roster, 'staff_id'), $filters->from, $filters->until);
         $events = $this->records->accountHistory(array_column($roster, 'staff_id'));
         $exemptions = $this->leaves->approvedSpans(array_column($roster, 'staff_id'), $filters->from, $filters->until);
+        $legacyAbsences = $filters->from < $flexStart
+            ? $this->records->monitoring($this->policy['report_deadline'])->legacyAbsenceDates($filters->from, $filters->until)
+            : [];
         $holidays = $this->holidays->dates($filters->from, $filters->until);
         $stats = ['submitted' => 0, 'pending_supervisor' => 0, 'pending_hr' => 0, 'approved' => 0,
-            'returned' => 0, 'recorded' => 0, 'minutes' => 0, 'assessed' => 0, 'late' => 0];
+            'returned' => 0, 'recorded' => 0, 'minutes' => 0];
         $staff = [];
         $work = [];
         $departments = [];
@@ -52,9 +55,6 @@ final class ReportingSummary
             $deadlines[$date] = (new DateTimeImmutable($date . ' ' . $this->policy['report_deadline'], $now->getTimezone()))
                 ->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s.u');
         }
-        $threshold = (int) substr($this->policy['work_start'], 0, 2) * 60
-            + (int) substr($this->policy['work_start'], 3, 2) + $this->policy['arrival_grace'];
-
         foreach ($roster as $person) {
             $id = (int) $person['staff_id'];
             $joined = report_local_date($person['created_at']);
@@ -93,7 +93,7 @@ final class ReportingSummary
                 $leaveSpans = $exemptions[$id] ?? [];
                 $departmentHolidays = $holidays[$person['department_id']] ?? [];
                 $useDefaultCache = $accountEvents === [] && $active && $eligiblePeriods === []
-                    && $leaveSpans === [] && $departmentHolidays === [];
+                    && $leaveSpans === [] && $departmentHolidays === [] && empty($legacyAbsences[$id]);
                 if ($useDefaultCache && isset($expectedByJoinDate[$firstEligible])) {
                     $departments[$key]['expected'] += $expectedByJoinDate[$firstEligible];
                     continue;
@@ -103,7 +103,7 @@ final class ReportingSummary
                     $expected += (int) ($date < $flexStart && $date >= $firstEligible && $calendar->expects($date, $weekday, $eligiblePeriods)
                         && self::activeAt($active, $accountEvents, $deadlines[$date])
                         && !isset($holidays[0][$date]) && !isset($departmentHolidays[$date])
-                        && !StaffLeaves::covers($date, $leaveSpans));
+                        && !StaffLeaves::covers($date, $leaveSpans) && !isset($legacyAbsences[$id][$date]));
                 }
                 if ($useDefaultCache) {
                     $expectedByJoinDate[$firstEligible] = $expected;
@@ -122,12 +122,6 @@ final class ReportingSummary
             $returned = in_array($status, DailyReporting::RETURNED, true);
             $approved = $status === 'hr_approved';
             $recorded = $row['recorded_minutes'] !== null;
-            $arrival = $row['recorded_arrival'];
-            $night = in_array($row['recorded_overnight'], [1, '1', 'true', true], true);
-            $assessed = $submitted && !$night && is_string($arrival)
-                && preg_match('/\A(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?\z/', $arrival);
-            $late = $assessed && ((int) substr($arrival, 0, 2) * 60 + (int) substr($arrival, 3, 2)) > $threshold;
-
             if ($submitted) {
                 $key = $month . ':' . $row['department_id'];
                 $departments[$key] ??= self::department($month, $row['department_name']);
@@ -139,9 +133,10 @@ final class ReportingSummary
                 $department['returned'] += (int) $returned;
                 $department['attendance'] += (int) $recorded;
                 $department['minutes'] += (int) $row['recorded_minutes'];
-                $department['late'] += (int) $late;
                 if ($date < $flexStart && isset($expectedDays[$month][$date], $work[$id]) && $date >= $work[$id]['joined']
                     && (int) $row['department_id'] === $work[$id]['department']
+                    && ($row['submission_timing'] !== 'backdated'
+                        || ($row['first_submitted_at'] ?? $row['submitted_at'] ?? '9999-12-31') <= $deadlines[$date])
                     && self::activeAt($work[$id]['active'], $work[$id]['events'], $deadlines[$date])
                     && $calendar->expects($date, $expectedDays[$month][$date], $periods[$id] ?? [])
                     && !isset($holidays[0][$date]) && !isset($holidays[$row['department_id']][$date])
@@ -168,15 +163,13 @@ final class ReportingSummary
             $stats['returned'] += (int) $returned;
             $stats['recorded'] += (int) $recorded;
             $stats['minutes'] += (int) $row['recorded_minutes'];
-            $stats['assessed'] += (int) $assessed;
-            $stats['late'] += (int) $late;
             $optionRows[$id]['submitted']++;
             $optionRows[$id]['pending'] += (int) $pending;
             $optionRows[$id]['approved'] += (int) $approved;
-            if ($recorded || $assessed) {
+            if ($recorded || $row['entry_opened_at'] || $row['recorded_end_time']) {
                 $attendance[] = [report_reference($row), $date, $row['staff_name'], $row['staff_code'], $row['department_name'],
-                    $assessed || $night ? report_clock($arrival) : null, $recorded ? (int) $row['recorded_minutes'] : null,
-                    $assessed ? ($late ? 'Late' : 'On time') : ($night ? 'Overnight' : 'Unassessed')];
+                    report_timestamp($row['entry_corrected_at'] ?? $row['entry_opened_at']), report_clock($row['recorded_end_time']),
+                    $recorded ? (int) $row['recorded_minutes'] : null];
             }
         }
 
@@ -199,7 +192,7 @@ final class ReportingSummary
         usort($people, static fn (array $a, array $b): int => [-$a['submitted'], $a['staff_name']] <=> [-$b['submitted'], $b['staff_name']]);
         $approvals = $this->records->approvalGroups(array_column($filtered, 'id'));
 
-        return compact('stats', 'departments', 'days', 'monthly', 'people', 'approvals', 'attendance', 'filtered', 'threshold');
+        return compact('stats', 'departments', 'days', 'monthly', 'people', 'approvals', 'attendance', 'filtered');
     }
 
     private static function activeAt(bool $current, array $events, string $cutoff): bool
@@ -235,7 +228,7 @@ final class ReportingSummary
     private static function department(string $month, string $name): array
     {
         return ['month' => $month, 'name' => $name, 'staff' => 0, 'expected' => 0, 'actual' => 0, 'fulfilled' => 0,
-            'pending' => 0, 'supervisor' => 0, 'approved' => 0, 'returned' => 0, 'attendance' => 0, 'minutes' => 0, 'late' => 0,
+            'pending' => 0, 'supervisor' => 0, 'approved' => 0, 'returned' => 0, 'attendance' => 0, 'minutes' => 0,
             'not_yet_due'=>0];
     }
 }

@@ -27,15 +27,15 @@ small { color: #45546a; }
 <h2>Scheduled dates exempted by approved leave</h2>
 <p><?= $exemptions === [] ? 'None in the selected period.' : e(implode(', ', $exemptions)) ?></p>
 <h2>Daily submissions and approval history</h2>
-<p><small>Attendance is staff-entered. Returned reports require correction.</small></p>
+<p><small>Recorded times are reporting records. Returned reports require correction.</small></p>
 <?php if ($reports === []): ?><p>No submitted reports in this period.</p><?php endif; ?>
-<?php foreach ($reports as [$reference, $date, $department, $status, $first, $last, $arrival, $start, $end, $minutes, $work, $achievements, $challenges]): ?>
+<?php foreach ($reports as [$reference, $date, $department, $status, $first, $last, $entry, $original, $end, $minutes, $work, $achievements, $challenges, $additional, $timing]): ?>
     <h3><?= e($date . ' · ' . $reference) ?></h3>
-    <p><?= e($status . ' · ' . ($department ?? '—')) ?></p>
+    <p><?= e($status . ' · ' . ($department ?? '—') . ($timing ? ' · ' . $timing : '')) ?></p>
     <p>First submitted <?= e($first) ?> · Last submitted <?= e($last) ?></p>
-    <p>Arrival <?= e($arrival ?: '—') ?> · Started <?= e($start ?: '—') ?> · Ended <?= e($end ?: '—') ?>
+    <p>Entry <?= e($entry) ?> · Original entry <?= e($original) ?> · Ended <?= e($end ?: '—') ?>
         · <?= e($minutes === null ? 'No recorded duration' : recorded_work_duration($minutes)) ?></p>
-    <?php foreach (['Work description' => $work, 'Achievements' => $achievements, 'Challenges' => $challenges] as $label => $text): ?>
+    <?php foreach (['Work description' => $work, 'Achievements' => $achievements, 'Challenges' => $challenges, 'Additional information' => $additional] as $label => $text): ?>
         <?php if ($text !== null && $text !== ''): ?><p class="multiline"><strong><?= e($label) ?></strong><br><?= e($text) ?></p><?php endif; ?>
     <?php endforeach; ?>
     <?php foreach ($decisionsByReference[$reference] ?? [] as [, , $revision, $stage, $decision, $reviewer, $at, $comments]): ?>

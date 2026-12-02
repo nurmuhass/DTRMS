@@ -19,7 +19,8 @@ final class SupervisorController
         private SupervisorReports $reports,
         private StaffReports $staffReports,
         private SupervisorApproval $approval,
-        private BrowserSession $browser
+        private BrowserSession $browser,
+        private DutyScheduleOverview $dutySchedule
     ) {
     }
 
@@ -28,6 +29,7 @@ final class SupervisorController
         $id = (int) $actor['id'];
         return $this->view($actor, 'dashboard', 'Supervisor dashboard', [
             'counts' => $this->reports->counts($id),
+            'dutySchedule' => $this->dutySchedule->forDashboard($actor, '/supervisor'),
             'recent' => $this->reports->decisions($id, '', '', '', 1, 5)['rows'],
         ]);
     }
@@ -77,11 +79,12 @@ final class SupervisorController
         $comments = $_POST['comments'] ?? '';
         $decision = $_POST['decision'] ?? '';
         $version = $_POST['lock_version'] ?? '';
+        $note = $_POST['note_to_hr'] ?? '';
         try {
-            if (!is_string($comments) || strlen($comments) > 16000 || !is_string($decision) || !is_string($version)) {
+            if (!is_string($comments) || strlen($comments) > 16000 || !is_string($note) || strlen($note) > 16000 || !is_string($decision) || !is_string($version)) {
                 throw new DomainException('The form contains an invalid value.', 422);
             }
-            $this->approval->decide($actorId, $id, $version, $decision, $comments);
+            $this->approval->decide($actorId, $id, $version, $decision, $comments, $note);
             $_SESSION['supervisor_notice'] = $decision === 'approved' ? 'Report approved and sent to HR.' : 'Report returned for correction.';
             return Access::redirect('/supervisor/report?id=' . $id);
         } catch (DomainException $error) {
@@ -89,11 +92,12 @@ final class SupervisorController
                 return $this->missing();
             }
             http_response_code($error->getCode() === 409 ? 409 : 422);
-            return $this->detailWithMessage($actor, $error->getMessage(), is_string($comments) && strlen($comments) <= 16000 ? $comments : '');
+            return $this->detailWithMessage($actor, $error->getMessage(), is_string($comments) && strlen($comments) <= 16000 ? $comments : '',
+                is_string($note) && strlen($note) <= 16000 ? $note : '');
         }
     }
 
-    private function detailWithMessage(array $actor, ?string $error = null, string $comments = ''): string
+    private function detailWithMessage(array $actor, ?string $error = null, string $comments = '', string $note = ''): string
     {
         $id = self::id();
         $report = $id ? $this->reports->find((int) $actor['id'], $id) : null;
@@ -113,7 +117,7 @@ final class SupervisorController
         }
         return $this->view($actor, 'report', 'Review report', [
             'report' => $report, 'revisions' => $revisions, 'approvals' => $approvals, 'canReview' => $canReview,
-            'comments' => $comments, 'commentLimit' => ApprovalDecision::COMMENT_LIMIT, 'error' => $error,
+            'comments' => $comments, 'note' => $note, 'commentLimit' => ApprovalDecision::COMMENT_LIMIT, 'error' => $error,
         ]);
     }
 

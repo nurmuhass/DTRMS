@@ -27,7 +27,7 @@ $db->exec("UPDATE departments SET hod_id = $otherId WHERE id = $deptId");
 $otherPortal->request($reviewPath, 403);
 
 $reviewForm = $authorizedReviewer->request($reviewPath, 200);
-expect($reviewForm->contains('4 h 45 min') && $reviewForm->contains('Original daily work'), 'review shows complete work and recorded attendance');
+expect($reviewForm->contains('Backdated report') && $reviewForm->contains('Original daily work'), 'review shows complete work and recorded attendance');
 $reviewCsrf = $reviewForm->csrf();
 $sendDecision = static fn (TestBrowser $browser, string $csrf, string $path, int $status, string $version, string $decision, string $comments): TestBrowser =>
     $browser->request($path, $status, ['csrf' => $csrf, 'lock_version' => $version, 'decision' => $decision, 'comments' => $comments]);

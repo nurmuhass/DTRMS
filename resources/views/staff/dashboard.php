@@ -15,6 +15,22 @@
         </a>
     <?php endforeach; ?>
 </section>
+<?php if ($data['weeks']): ?>
+<section class="card staff-panel">
+    <h2>Weekly work schedule</h2>
+    <ul class="report-activity">
+        <?php foreach ($data['weeks'] as ['week'=>$week,'schedule'=>$schedule,'status'=>$scheduleStatus]): ?>
+            <li>
+                <a href="/staff/schedule?week=<?= e($week->format('o-\WW')) ?>">Week of <?= e($week->format('d M Y')) ?></a>
+                <strong><?= e($scheduleStatus === null ? 'Schedule Not Submitted' : ucfirst($scheduleStatus)) ?></strong>
+                <?php if ($scheduleStatus !== 'cancelled' && !empty($schedule['days'])): ?>
+                    <span><?= e(implode(', ',$schedule['days'])) ?></span>
+                <?php endif; ?>
+            </li>
+        <?php endforeach; ?>
+    </ul>
+</section>
+<?php endif; ?>
 <div class="staff-dashboard-grid">
     <section class="card">
         <div class="report-heading"><h2>Recent report activity</h2><a href="/staff/reports">View all</a></div>
@@ -33,7 +49,7 @@
         <?php endif; ?>
     </section>
     <section class="card staff-attendance">
-        <h2>Staff-entered attendance</h2>
+        <h2>Recorded work times</h2>
         <p><?= e($data['month']) ?></p>
         <dl class="report-facts">
             <div><dt>Recorded dates</dt><dd><?= (int) $data['attendance']['days'] ?></dd></div>

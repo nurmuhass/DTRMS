@@ -26,6 +26,8 @@ final class SubmissionMonitoring
         GROUP_CONCAT(CASE WHEN exempt_day THEN work_date END ORDER BY work_date SEPARATOR ', ') AS exemption_dates,
         GROUP_CONCAT(DISTINCT schedule_state ORDER BY schedule_state SEPARATOR ', ') AS schedule_states,
         SUM(future_day) AS future_days, SUM(leave_day) AS leave_days, SUM(exempt_day) AS exempt_days,
+        SUM(absence_day) AS absence_days,
+        GROUP_CONCAT(CASE WHEN absence_day THEN work_date END ORDER BY work_date SEPARATOR ', ') AS absence_dates,
         SUM(hr_done) AS approved, SUM(returned_report) AS returned, MAX(on_leave_today) AS on_leave_today";
 
     public function __construct(private PDO $db, private StaffWorkSchedules $schedules, private string $deadline)
@@ -145,7 +147,11 @@ final class SubmissionMonitoring
             $where .= ' AND u.id IN (' . implode(',', array_fill(0,count($filters['ids']),'?')) . ')';
             array_push($args,...$filters['ids']);
         }
-        foreach (['staff' => 'u.id', 'department' => 'u.department_id', 'supervisor' => 'a.supervisor_id'] as $key => $column) {
+        if (!empty($filters['supervisor'])) {
+            $where .= ' AND EXISTS (SELECT 1 FROM effective_staff_supervisors es WHERE es.staff_id=u.id AND es.supervisor_id=?)';
+            $args[] = $filters['supervisor'];
+        }
+        foreach (['staff' => 'u.id', 'department' => 'u.department_id'] as $key => $column) {
             if (!empty($filters[$key])) {
                 $where .= " AND $column = ?";
                 $args[] = $filters[$key];
@@ -172,7 +178,8 @@ final class SubmissionMonitoring
             FROM users u JOIN roles role ON role.id = u.role_id
             LEFT JOIN departments d ON d.id = u.department_id
             LEFT JOIN supervisor_assignments a ON a.current_staff_id = u.id
-            LEFT JOIN users supervisor ON supervisor.id = a.supervisor_id WHERE $where
+            LEFT JOIN department_supervisors primary_assignment ON primary_assignment.active_primary=u.department_id AND d.is_active
+            LEFT JOIN users supervisor ON supervisor.id = COALESCE(a.supervisor_id,primary_assignment.supervisor_id) WHERE $where
         ), facts AS (
             SELECT roster.id AS user_id, c.work_date,c.week_start,c.month_start, settings.cutoff, settings.today,
                 c.week_start>=settings.flexible_start AS flexible, c.week_final,c.selected_due,
@@ -199,9 +206,12 @@ final class SubmissionMonitoring
                     AND h.department_scope IN (0,COALESCE(roster.department_id,0))) AS holiday,
                 EXISTS (SELECT 1 FROM staff_leaves l WHERE l.user_id = roster.id AND l.status = 'approved'
                     AND l.start_date <= c.work_date AND l.end_date >= c.work_date) AS on_leave,
+                EXISTS (SELECT 1 FROM staff_absence_requests absence WHERE absence.staff_id = roster.id
+                    AND absence.scheduled_date = c.work_date AND absence.status = 'approved') AS approved_absence,
                 COALESCE(r.status IN (" . self::submittedSql() . "),0) AS actual,
-                COALESCE(r.status IN (" . self::submittedSql() . ") AND (c.week_start<settings.flexible_start
-                    OR COALESCE(r.first_submitted_at,r.submitted_at)<=c.final_utc),0) AS qualifying,
+                COALESCE(r.status IN (" . self::submittedSql() . ") AND IF(c.week_start<settings.flexible_start,
+                    r.submission_timing IS NULL OR r.submission_timing<>'backdated' OR COALESCE(r.first_submitted_at,r.submitted_at)<=c.deadline_utc,
+                    COALESCE(r.first_submitted_at,r.submitted_at)<=c.final_utc),0) AS qualifying,
                 COALESCE(r.status = 'hr_approved',0) AS hr_done,
                 COALESCE(r.status IN ('returned','returned_by_hr','returned_by_supervisor'),0) AS returned_report
             FROM roster CROSS JOIN dates c CROSS JOIN settings
@@ -209,17 +219,78 @@ final class SubmissionMonitoring
                 AND ws.status IN ('submitted','approved','locked')
             LEFT JOIN staff_weekly_schedule_days wd ON wd.weekly_schedule_id=ws.id AND wd.scheduled_date=c.work_date
             LEFT JOIN daily_reports r ON r.staff_id = roster.id AND r.report_date = c.work_date
+        ), exemptions AS (
+            SELECT facts.*, approved_absence * (1-actual) AS absence_excluded FROM facts
         ), day_counts AS (
             SELECT user_id, work_date, week_start, month_start, actual, qualifying, hr_done, returned_report,
                 flexible, employed, scheduled, week_final, selected_due, schedule_state,
-                employed * scheduled * (1-holiday) * (1-on_leave) * (flexible OR work_date<=cutoff) AS expected_day,
-                employed * scheduled * (1-holiday) * (1-on_leave) * IF(flexible,selected_due,work_date<=cutoff) AS due_day,
-                employed * scheduled * (1-holiday) * (1-on_leave) * (1-IF(flexible,selected_due,work_date<=cutoff)) AS future_day,
+                employed * scheduled * (1-holiday) * (1-on_leave) * (1-absence_excluded) * (flexible OR work_date<=cutoff) AS expected_day,
+                employed * scheduled * (1-holiday) * (1-on_leave) * (1-absence_excluded) * IF(flexible,selected_due,work_date<=cutoff) AS due_day,
+                employed * scheduled * (1-holiday) * (1-on_leave) * (1-absence_excluded) * (1-IF(flexible,selected_due,work_date<=cutoff)) AS future_day,
                 employed * on_leave AS leave_day, employed * scheduled * (1-holiday) * on_leave AS exempt_day,
-                employed * on_leave * (work_date = today) AS on_leave_today
-            FROM facts
+                employed * on_leave * (work_date = today) AS on_leave_today,
+                employed * scheduled * (1-holiday) * (1-on_leave) * absence_excluded AS absence_day,
+                employed * scheduled * (1-holiday) AS eligible_day
+            FROM exemptions
         )";
         return [$sql, $args];
+    }
+
+    public function dutySchedule(?int $supervisor, int $department, int $staff, DateTimeImmutable $from,
+        DateTimeImmutable $to, DateTimeImmutable $now): array
+    {
+        [$sql, $args] = $this->cte(compact('supervisor', 'department', 'staff'), $from, $to, $now);
+        return $this->query($sql . " SELECT f.user_id,r.name,r.staff_id,r.department,r.is_active,COALESCE((SELECT pv.name FROM employee_position_assignments pa
+                JOIN employee_position_versions pv ON pv.position_id=pa.position_id AND pv.effective_from<=settings.today
+                WHERE pa.user_id=r.id AND pa.effective_from<=settings.today
+                ORDER BY pa.effective_from DESC,pv.effective_from DESC LIMIT 1),u.job_title) AS job_title,f.work_date,
+            f.employed * f.scheduled * (1-f.holiday) AS scheduled,f.on_leave,f.approved_absence,f.actual,
+            CASE WHEN NOT f.flexible THEN 'legacy' WHEN f.schedule_state IS NULL THEN 'missing' ELSE 'submitted' END AS schedule_status,
+            f.schedule_state, s.status AS saved_status,
+            EXISTS (SELECT 1 FROM staff_leaves l WHERE l.user_id=r.id AND l.status='approved'
+                AND settings.today BETWEEN l.start_date AND l.end_date) AS leave_today
+            FROM facts f JOIN roster r ON r.id=f.user_id JOIN users u ON u.id=r.id CROSS JOIN settings
+            LEFT JOIN staff_weekly_schedules s ON s.user_id=f.user_id AND s.week_start=f.week_start
+            WHERE (? IS NULL OR r.is_active)
+            ORDER BY r.department,r.name,r.id,f.work_date", [...$args, $supervisor]);
+    }
+
+    public function dutyOptions(?int $supervisor): array
+    {
+        $scope = $supervisor === null ? '' : ' AND u.is_active AND EXISTS (
+            SELECT 1 FROM effective_staff_supervisors s WHERE s.staff_id=u.id AND s.supervisor_id=?)';
+        return $this->query("SELECT u.id,u.name,u.staff_id FROM users u JOIN roles r ON r.id=u.role_id
+            WHERE r.code='staff'" . $scope . ' ORDER BY u.name,u.id', $supervisor === null ? [] : [$supervisor]);
+    }
+
+    public function dutyDepartments(): array
+    {
+        return $this->query('SELECT id,name FROM departments ORDER BY name,id', []);
+    }
+
+    public function legacyAbsenceDates(string $from, string $until): array
+    {
+        $rows = $this->query("SELECT a.staff_id,a.scheduled_date FROM staff_absence_requests a
+            LEFT JOIN daily_reports r ON r.staff_id=a.staff_id AND r.report_date=a.scheduled_date
+                AND r.status IN (" . self::submittedSql() . ")
+            WHERE a.status='approved' AND a.scheduled_date BETWEEN ? AND ? AND r.id IS NULL", [$from,$until]);
+        $dates = [];
+        foreach ($rows as $row) {
+            $dates[$row['staff_id']][$row['scheduled_date']] = true;
+        }
+        return $dates;
+    }
+
+    public function scheduledDates(int $staff, DateTimeImmutable $from, DateTimeImmutable $to, DateTimeImmutable $now): array
+    {
+        [$sql, $args] = $this->cte(['staff' => $staff], $from, $to, $now);
+        return array_column($this->query($sql . ' SELECT work_date FROM day_counts WHERE eligible_day=1 ORDER BY work_date', $args), 'work_date');
+    }
+
+    public function scheduledDay(int $staff, DateTimeImmutable $date, DateTimeImmutable $now): ?array
+    {
+        [$sql, $args] = $this->cte(['staff' => $staff], $date, $date, $now);
+        return $this->query($sql . ' SELECT eligible_day, actual, absence_day FROM day_counts', $args)[0] ?? null;
     }
 
     public function person(int $staff, ?int $supervisor = null): ?array
@@ -227,8 +298,9 @@ final class SubmissionMonitoring
         return $this->query("SELECT u.id,u.name,u.staff_id,u.is_active,d.name AS department, supervisor.name AS supervisor FROM users u
             JOIN roles r ON r.id=u.role_id AND r.code='staff' LEFT JOIN departments d ON d.id=u.department_id
             LEFT JOIN supervisor_assignments a ON a.current_staff_id=u.id
-            LEFT JOIN users supervisor ON supervisor.id=a.supervisor_id
-            WHERE u.id=?" . ($supervisor === null ? '' : ' AND a.supervisor_id=? AND u.id<>a.supervisor_id'),
+            LEFT JOIN department_supervisors primary_assignment ON primary_assignment.active_primary=u.department_id AND d.is_active
+            LEFT JOIN users supervisor ON supervisor.id=COALESCE(a.supervisor_id,primary_assignment.supervisor_id)
+            WHERE u.id=?" . ($supervisor === null ? '' : ' AND EXISTS (SELECT 1 FROM effective_staff_supervisors es WHERE es.staff_id=u.id AND es.supervisor_id=? AND es.staff_id<>es.supervisor_id)'),
             $supervisor === null ? [$staff] : [$staff, $supervisor])[0] ?? null;
     }
 
@@ -265,12 +337,13 @@ final class SubmissionMonitoring
             CASE WHEN v.id IS NULL THEN r.content WHEN v.snapshot IS NULL THEN v.content
                 ELSE NULLIF(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot,'$.content')),'null') END AS content,
             IF(v.id IS NULL,r.achievement,NULLIF(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot,'$.achievement')),'null')) AS achievement,
-            IF(v.id IS NULL,r.challenges,NULLIF(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot,'$.challenges')),'null')) AS challenges" : '';
+            IF(v.id IS NULL,r.challenges,NULLIF(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot,'$.challenges')),'null')) AS challenges,
+            IF(v.id IS NULL,r.additional_information,NULLIF(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot,'$.additional_information')),'null')) AS additional_information" : '';
         return $this->query("SELECT r.id,r.reference_number,r.report_date,r.status,r.submitted_at,r.first_submitted_at,
             COALESCE(r.department_name_snapshot,d.name) AS department,
-            IF(v.id IS NULL,r.working_minutes,v.working_minutes) AS working_minutes,
-            IF(v.id IS NULL,r.arrival_time,NULLIF(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot,'$.arrival_time')),'null')) AS arrival_time,
-            IF(v.id IS NULL,r.work_start_time,NULLIF(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot,'$.work_start_time')),'null')) AS work_start_time,
+            IF(v.id IS NULL OR r.entry_corrected_at IS NOT NULL,r.working_minutes,v.working_minutes) AS working_minutes,
+            r.entry_opened_at,r.entry_corrected_at,
+            IF(v.id IS NULL,r.submission_timing,NULLIF(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot,'$.submission_timing')),'null')) AS submission_timing,
             IF(v.id IS NULL,r.work_end_time,NULLIF(JSON_UNQUOTE(JSON_EXTRACT(v.snapshot,'$.work_end_time')),'null')) AS work_end_time" . $work . "
             FROM daily_reports r JOIN departments d ON d.id=r.department_id
             LEFT JOIN report_revisions v ON v.report_id=r.id AND v.revision_number=(

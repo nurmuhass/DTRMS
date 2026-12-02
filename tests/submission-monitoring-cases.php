@@ -58,7 +58,7 @@ $personUrl = $monitorPath . '/staff?staff=' . $otherId . '&week=' . $week;
 $personPage = $hr->request($personUrl, 200);
 expect($personPage->contains('Weekly submission history') && $personPage->contains('Monthly submission history')
     && $personPage->contains('Approval history') && $personPage->contains('Recent leave history')
-    && $personPage->contains('staff-entered attendance'), 'staff drilldown includes history, approvals, attendance and leave');
+    && $personPage->contains('recorded work times'), 'staff drilldown includes history, approvals, attendance and leave');
 $hr->request($monitorPath . '/staff?staff=' . $managerId, 404);
 $reportPath = $monitorPath . '/report?staff=' . $otherId . '&id=' . $returnedId;
 expect($hr->request($reportPath, 200)->contains('Print report') && $hr->contains('Requires correction'), 'returned report is openable and printable');

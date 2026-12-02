@@ -28,7 +28,8 @@ final class EmailQueue
                 $counts[$this->finish($event, 'recipient_unavailable')]++;
                 continue;
             }
-            $counts[$this->finish($event, $send($event))]++;
+            $result = $event['schedule_confirmed'] ? 'schedule_already_confirmed' : $send($event);
+            $counts[$this->finish($event, $result)]++;
         }
         return $counts;
     }
@@ -37,9 +38,12 @@ final class EmailQueue
     private function claim(): ?array
     {
         return Database::transaction($this->db, function (): ?array {
-            $event = $this->db->query("SELECT q.id, q.attempts, q.recipient_hash, e.event_key, e.type, e.message,
-                u.id AS user_id, u.email, u.is_active
+            $event = $this->db->query("SELECT q.id, q.attempts, q.recipient_hash, e.event_key, e.type, e.message, e.employee_leave_id,
+                u.id AS user_id, u.email, u.is_active, COALESCE(s.week_start,e.schedule_week) AS week_start,
+                EXISTS (SELECT 1 FROM staff_weekly_schedules confirmed WHERE confirmed.user_id=u.id
+                    AND confirmed.week_start=e.schedule_week AND confirmed.status IN ('submitted','approved','locked')) AS schedule_confirmed
                 FROM email_queue q JOIN notification_events e ON e.id = q.notification_event_id JOIN users u ON u.id = e.user_id
+                LEFT JOIN staff_weekly_schedules s ON s.id=e.weekly_schedule_id AND s.user_id=u.id
                 WHERE q.status = 'pending' AND q.available_at <= CURRENT_TIMESTAMP ORDER BY q.available_at, q.id LIMIT 1 FOR UPDATE")->fetch();
             if (!$event) {
                 return null;
@@ -70,7 +74,7 @@ final class EmailQueue
             $delay = $result === 'smtp_retryable' ? (self::RETRY_MINUTES[$event['attempts']] ?? 0) : 0;
             $status = match (true) {
                 $result === 'sent' => 'sent',
-                $result === 'recipient_unavailable' => 'skipped',
+                in_array($result, ['recipient_unavailable', 'schedule_already_confirmed'], true) => 'skipped',
                 $delay > 0 => 'pending',
                 default => 'failed',
             };

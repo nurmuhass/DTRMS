@@ -7,6 +7,7 @@ use DomainException;
 use Dtrms\Core\View;
 use Dtrms\Middleware\Access;
 use Dtrms\Models\Organization;
+use Dtrms\Models\DepartmentSupervisors;
 use Dtrms\Services\BrowserSession;
 use Dtrms\Services\HrManagement;
 use Dtrms\Services\StaffWorkbook;
@@ -16,13 +17,19 @@ final class HrController
     public function __construct(
         private Organization $org,
         private HrManagement $hr,
-        private BrowserSession $browser
+        private BrowserSession $browser,
+        private DepartmentSupervisors $departmentSupervisors,
+        private DutyScheduleOverview $dutySchedule,
+        private \Dtrms\Models\EmployeePositions $positions
     ) {
     }
 
     public function dashboard(array $actor): string
     {
-        return $this->view($actor, 'dashboard', 'HR dashboard', ['metrics' => $this->org->metrics()]);
+        return $this->view($actor, 'dashboard', 'HR dashboard', [
+            'metrics' => $this->org->metrics(),
+            'dutySchedule' => $this->dutySchedule->forDashboard($actor, '/hr-manager'),
+        ]);
     }
 
     public function departments(array $actor): string
@@ -42,7 +49,8 @@ final class HrController
         }
         $hodOptions = $id ? $this->org->hodOptions($id) : [];
         return $this->view($actor, 'department', $department ? 'Edit department' : 'Create department', [
-            'department' => $department, 'values' => $values ?? $department ?? [],
+            'department' => $department, 'supervisors' => $id ? $this->departmentSupervisors->candidates() : [],
+            'supervisionHistory' => $id ? $this->departmentSupervisors->history($id) : [], 'values' => $values ?? $department ?? [],
             'hodOptions' => array_filter($hodOptions, static fn (array $user): bool => HrManagement::canManageRole($actor, $user['role_code'])
                 || (int) ($department['hod_id'] ?? 0) === (int) $user['id']),
             'error' => $error,
@@ -68,6 +76,22 @@ final class HrController
         } catch (DomainException $error) {
             http_response_code(422);
             return $this->departmentForm($actor, $error->getMessage(), $values);
+        }
+    }
+
+    public function departmentSupervision(array $actor): string
+    {
+        $department = self::id($_GET);
+        if (!$department || !$this->org->department($department)) {
+            return $this->missing();
+        }
+        try {
+            $this->departmentSupervisors->change($department,self::id($_POST,'supervisor_id'),
+                self::text($_POST,'assignment_role'),(int) $actor['id']);
+            return $this->success('/hr-manager/departments/edit?id=' . $department,'Department supervision updated.');
+        } catch (DomainException $error) {
+            http_response_code(422);
+            return $this->departmentForm($actor,$error->getMessage());
         }
     }
 
@@ -111,6 +135,7 @@ final class HrController
         }
         return $this->view($actor, 'user', $user ? 'Edit account' : 'Create account', [
             'user' => $user, 'values' => $values ?? $user ?? [], 'roles' => $this->roles($actor),
+            'managedPosition' => $user ? $this->positions->forEmployee((int)$user['id'],date('Y-m-d')) : null,
             'departmentOptions' => $this->org->departmentOptions(), 'error' => $error,
         ]);
     }
@@ -126,6 +151,12 @@ final class HrController
             'email' => self::text($_POST, 'email'), 'role' => self::text($_POST, 'role'),
             'department_id' => self::id($_POST, 'department_id'),
         ];
+        if (array_key_exists('leave_grade', $_POST)) {
+            $input['leave_grade'] = $_POST['leave_grade'];
+        }
+        if (array_key_exists('job_title', $_POST)) {
+            $input['job_title'] = $_POST['job_title'];
+        }
         try {
             if ($user) {
                 $this->hr->editUser((int) $user['id'], $input, $actor);
@@ -135,6 +166,7 @@ final class HrController
             return $this->credential($actor, 'Account created', $input['email'], $password);
         } catch (DomainException $error) {
             http_response_code(422);
+            $input['job_title'] = is_string($input['job_title'] ?? null) ? $input['job_title'] : ($user['job_title'] ?? '');
             return $this->userForm($actor, $error->getMessage(), $input);
         }
     }

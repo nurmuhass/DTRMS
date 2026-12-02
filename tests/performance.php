@@ -133,7 +133,7 @@ $cases = [
     'three_month_analytics' => function () use ($summary, $filters, $today, $reportCount): bool {
         $result = $summary->build('organization', 0, $filters, $today);
         return $result['stats']['submitted'] === $reportCount && count($result['people']) === 70
-            && count($result['departments']) === 21 && $result['stats']['late'] > 0
+            && count($result['departments']) === 21 && $result['stats']['recorded'] === $reportCount && $result['stats']['minutes'] === $reportCount * 510
             && array_sum(array_column($result['departments'], 'missing')) > 0;
     },
     'hr_dashboard' => function () use ($hr, $reportCount): bool {

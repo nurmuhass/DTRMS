@@ -15,7 +15,7 @@ use PDOException;
 
 final class HrManagement
 {
-    public const ROLES = ['staff' => 'Staff', 'supervisor' => 'Supervisor', 'hr_officer' => 'HR Officer'];
+    public const ROLES = ['staff' => 'Staff', 'supervisor' => 'Supervisor', 'hr_officer' => 'HR Officer', 'internal_control' => 'Internal Control'];
 
     public function __construct(private PDO $db, private Organization $org)
     {
@@ -23,7 +23,7 @@ final class HrManagement
 
     public static function canManageRole(array $actor, string $role): bool
     {
-        return isset(self::ROLES[$role]) && ($role !== 'hr_officer' || Access::permits($actor, 'hr_manage_officers'));
+        return isset(self::ROLES[$role]) && (!in_array($role, ['hr_officer','internal_control'], true) || Access::permits($actor, 'hr_manage_officers'));
     }
 
     public function saveDepartment(int $id, array $input, array $actor): void
@@ -103,9 +103,16 @@ final class HrManagement
                 $this->activeDepartment($person['department']);
                 $this->ensureNotHod($id);
             }
-            $this->org->query('UPDATE users SET staff_id = ?, name = ?, email = ?, department_id = ? WHERE id = ?', [
-                $person['staffId'], $person['name'], $person['email'], $person['department'], $id,
+            $jobTitle = $person['jobTitle'] === null ? $user['job_title'] : ($person['jobTitle'] ?: null);
+            $this->org->query('UPDATE users SET staff_id = ?, name = ?, email = ?, department_id = ?, job_title = ?, leave_grade = ? WHERE id = ?', [
+                $person['staffId'], $person['name'], $person['email'], $person['department'], $jobTitle, $person['leaveGrade'] ?? $user['leave_grade'], $id,
             ]);
+            if ($person['leaveGrade']!==null && $person['leaveGrade']!==$user['leave_grade']) {
+                $this->org->query("INSERT IGNORE INTO employee_legacy_leave_grades(user_id,effective_from,grade) VALUES (?,'1000-01-01',?)",
+                    [$id,$user['leave_grade']]);
+                $this->org->query('INSERT INTO employee_legacy_leave_grades(user_id,effective_from,grade) VALUES (?,?,?)
+                    ON DUPLICATE KEY UPDATE grade=?',[$id,date('Y-m-d'),$person['leaveGrade'],$person['leaveGrade']]);
+            }
             if ($person['email'] !== $user['email']) {
                 $this->org->query('UPDATE users SET credential_version = credential_version + 1 WHERE id = ?', [$id]);
                 $this->revokeCredentials($id);
@@ -113,7 +120,8 @@ final class HrManagement
             $this->audit('account_updated', $actor, $id, 'user', $id, [
                 'previous_staff_id' => $user['staff_id'], 'staff_id' => $person['staffId'],
                 'previous_department_id' => $user['department_id'], 'department_id' => $person['department'],
-                'email_changed' => $person['email'] !== $user['email'],
+                'email_changed' => $person['email'] !== $user['email'], 'job_title_changed' => $jobTitle !== $user['job_title'],
+                'previous_leave_grade' => $user['leave_grade'], 'leave_grade' => $person['leaveGrade'] ?? $user['leave_grade'],
             ]);
         }, 'The staff ID or email is already in use.');
     }
@@ -240,9 +248,9 @@ final class HrManagement
     private function insertUser(array $person, string $role, string $hash, array $actor): void
     {
         $this->activeDepartment($person['department']);
-        $this->org->query('INSERT INTO users (staff_id, name, email, department_id, role_id, password_hash)
-            VALUES (?, ?, ?, ?, (SELECT id FROM roles WHERE code = ?), ?)', [
-            $person['staffId'], $person['name'], $person['email'], $person['department'], $role, $hash,
+        $this->org->query('INSERT INTO users (staff_id, name, email, department_id, role_id, password_hash, job_title, leave_grade)
+            VALUES (?, ?, ?, ?, (SELECT id FROM roles WHERE code = ?), ?, ?, ?)', [
+            $person['staffId'], $person['name'], $person['email'], $person['department'], $role, $hash, $person['jobTitle'] ?: null, $person['leaveGrade'] ?? 'junior',
         ]);
         $id = (int) $this->db->lastInsertId();
         (new Notifications($this->db))->publish($id, 'account_created', null, 'created');
@@ -271,7 +279,19 @@ final class HrManagement
         if (!$department) {
             throw new DomainException('Choose an active department.');
         }
-        return compact('staffId', 'name', 'email', 'department');
+        $jobTitle = $input['job_title'] ?? null;
+        if ($jobTitle !== null) {
+            if (!is_string($jobTitle) || !mb_check_encoding($jobTitle, 'UTF-8') || mb_strlen($jobTitle) > 120
+                || preg_match('/[\x00-\x1f\x7f]/', $jobTitle)) {
+                throw new DomainException('Enter a position of up to 120 characters.');
+            }
+            $jobTitle = trim($jobTitle);
+        }
+        $leaveGrade = $input['leave_grade'] ?? null;
+        if ($leaveGrade !== null && (!is_string($leaveGrade) || !isset(EmployeeLeaveCalendar::GRADES[$leaveGrade]))) {
+            throw new DomainException('Choose an employee leave category.');
+        }
+        return compact('staffId', 'name', 'email', 'department', 'jobTitle', 'leaveGrade');
     }
 
     private function activeDepartment(int $id): void

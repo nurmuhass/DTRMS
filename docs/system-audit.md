@@ -114,3 +114,38 @@ The benchmark used 70 staff across seven departments with 4,200 reports, 5,460 a
 ## J. Deployment readiness
 
 Use a staging environment before institutional rollout. Configure PHP 8.2 or later with Composer requirements met, MySQL 8, the HTTPS site with only `public/` served, Africa/Lagos timezone, restricted application and worker identities, private leave and backup storage, SMTP, recurring notification/finalization and backup workers, and monitoring. Follow the existing installation and recovery procedures. [Installation](../INSTALLATION.md) · [Backup and recovery](../BACKUP_AND_RECOVERY.md)
+
+## November 30 integration audit
+
+The audit used disposable PHP 8.5.12 and MySQL 8.4.13 services on loopback. Production and the existing local DTRMS data were outside this run. The HTTP suite used real application routes and database transactions. The simulated future reporting dates were limited to fixture accounts with the application's existing future-report allowance.
+
+| Area | Executed verification |
+| --- | --- |
+| Reporting and timestamps | Staff create, edit, return and resubmit reports. Backdated reports keep the actual server entry timestamp on draft reopen and after approval. All three mandatory work fields reject whitespace on submission. Optional additional information reaches review. Arrival Time is absent from the updated report and export paths. HR correction history preserves the original timestamp. |
+| Supervisor and HR review | Primary and backup coverage, unauthorized access denial, approvals and returns, and private supervisor notes. Separate processes competed as different supervisors for the same revision. Both duplicate approvals and an approval versus a return produced one decision and one conflict. Final HR approval remained a distinct decision. |
+| Absences, leave and compliance | The same department-only backup created a schedule and reported an absence. HR approval reduced expected reports. Subsequent same-date submission restored that date to the expected count, earned one qualifying submission, and displaced the exemption. Pending and rejected absences leave expectations alone. Approved leave and absence overlap subtract the date once. |
+| Schedule management and audit | Staff, primary/backup supervisors, HR Manager, and explicitly granted HR Officer routes and permissions. Locked corrections, dashboard changes, rollback on notification failure, linked notices, and complete retained edit history. Reports and their decisions survived removal of a date. |
+| Records and exports | Weekly and monthly records, cross-month dates, scheduled and unscheduled submissions, staff/department views, role-scoped PDF and Excel downloads, and formula-like text handling. |
+| Delivery and roles | Five role matrices, session and CSRF checks, in-app links and inbox updates, and real PHPMailer over local TLS. Tested delivery, retry, rejection, uncertain delivery, and an actual schedule-change email with its dates and week link. |
+
+The PHP integration suite passed 2,811 assertions. Headless Edge passed 84 page and viewport combinations and ten sidebar and theme interactions, with no uncaught JavaScript exceptions or console error events. The PHP and JavaScript syntax checks covered 185 PHP files and three JavaScript files. The application logs included older connection-refused, access-denied, and missing-schema diagnostics from the local setup. The dated reporting-summary exception was an older run. The audit reproduced a separate benchmark exception from an obsolete arrival metric and corrected the assertion. The final application log contained only the three deliberately induced notification rollback exceptions from the tests. The PHP web-server log contained no warnings, notices, parse errors, or fatal errors.
+
+### Fixes made during this audit
+
+- The absence form checked only individually assigned supervisors. Its roster and transactional scope check now use the same effective supervision view as reports and schedules, including active departmental backups.
+- The schedule-change email button label now identifies the weekly schedule it opens.
+- The performance harness now checks historical recorded durations. Its previous arrival statistic was removed by the reporting feature.
+
+### Migration rehearsal
+
+No new migration was needed during this audit. A separate disposable schema started with 68 migrations applied. It upgraded through the two absence migrations (20261130120001–02), eight department supervision and reporting migrations (20261130130001–08), and three weekly schedule management migrations (20261130140001–03). A repeat run found no pending migrations or checksum conflicts. Selected pre-existing account hashes, departments, individual supervisor assignments, schedule dates, report values, revisions, approvals, and notification values matched before and after. The existing fixture password still verified.
+
+### Performance and schema checks
+
+All seven workload cases passed with 70 staff, seven departments, 4,200 reports, 5,460 decisions and 4,200 notifications over three months. With 20 measured samples per case, P95 was 104.39 ms for the monthly monitoring page, 299.83 ms for three-month monitoring and 568.51 ms for three-month analytics. These are timings from disposable local services.
+
+The live test catalog confirmed all 81 migration records and the presence of the two feature tables, effective supervision view, report entry and additional-information columns, approval note, and both notification link columns.
+
+### Hosted deployment
+
+Production migration status, database privileges, public HTTPS, the configured external SMTP relay, and the actual cron identity remain unverified. Before rollout, back up the hosted schema and rehearse restoration, pause the worker during the migration and release switch, use the versioned migration runner, and deploy the web and worker files from the same release. Grant HR Officers the schedule-management permission only where intended. Existing worker schedules can be reused.

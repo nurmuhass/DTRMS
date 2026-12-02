@@ -50,7 +50,12 @@ final class HrReviews
                 $counts[$field] = $value + (int) $department[$field];
             }
         }
-        return compact('counts', 'departments');
+        $notes = $this->query("SELECT r.id,r.reference_number,r.report_date,a.created_at,reviewer.name
+            FROM report_approvals a JOIN daily_reports r ON r.id=a.report_id
+            JOIN users reviewer ON reviewer.id=a.reviewer_id
+            WHERE a.stage='supervisor' AND a.note_to_hr IS NOT NULL AND r.status<>'draft'
+            ORDER BY a.created_at DESC,a.id DESC LIMIT 10")->fetchAll();
+        return compact('counts', 'departments', 'notes');
     }
 
     public function pendingCount(): int
@@ -94,7 +99,19 @@ final class HrReviews
             reviewer.name AS supervisor_name, s.created_at AS supervisor_approved_at, s.comments AS supervisor_comments'
             . self::PROOF . " JOIN users staff ON staff.id = r.staff_id JOIN users reviewer ON reviewer.id = s.reviewer_id
             WHERE r.id = ? AND " . self::VIEWABLE,
-            [$report])->fetch() ?: null;
+            [$report])->fetch() ?: $this->query("SELECT r.*,staff.name AS staff_name,NULL AS supervised_revision,
+                NULL AS supervisor_name,NULL AS supervisor_approved_at,NULL AS supervisor_comments
+                FROM daily_reports r JOIN users staff ON staff.id=r.staff_id
+                WHERE r.id=? AND r.status<>'draft' AND EXISTS (
+                    SELECT 1 FROM report_approvals a WHERE a.report_id=r.id AND a.stage='supervisor' AND a.note_to_hr IS NOT NULL
+                )",[$report])->fetch() ?: null;
+    }
+
+    public function entryCorrections(int $report): array
+    {
+        return $this->query("SELECT a.metadata,a.created_at,u.name FROM audit_logs a JOIN users u ON u.id=a.actor_id
+            WHERE a.object_type='daily_report' AND a.object_id=? AND a.event='report_entry_time_corrected'
+            ORDER BY a.id DESC",[$report])->fetchAll();
     }
 
     public function viewableIds(array $ids): array

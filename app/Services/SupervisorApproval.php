@@ -22,7 +22,7 @@ final class SupervisorApproval
     ) {
     }
 
-    public function decide(int $actor, int $report, string $version, string $decision, string $comments): void
+    public function decide(int $actor, int $report, string $version, string $decision, string $comments, string $noteToHr = ''): void
     {
         $scope = $this->reports->find($actor, $report);
         if (!$scope) {
@@ -30,8 +30,9 @@ final class SupervisorApproval
         }
         $comments = ApprovalDecision::comments($decision, $comments);
 
+        $note = ApprovalDecision::comments('approved', $noteToHr);
         try {
-            Database::transaction($this->db, function () use ($actor, $report, $version, $decision, $comments, $scope): void {
+            Database::transaction($this->db, function () use ($actor, $report, $version, $decision, $comments, $scope, $note): void {
                 $staff = (int) $scope['staff_id'];
                 $current = $this->reports->lock($report, $staff, $actor);
                 if (!$current) {
@@ -47,12 +48,12 @@ final class SupervisorApproval
 
                 $approve = $decision === 'approved';
                 $status = $approve ? 'pending_hr' : 'returned_by_supervisor';
-                ApprovalDecision::record($this->db, $report, $revision, $actor, 'supervisor', $decision, $comments, $status);
+                ApprovalDecision::record($this->db, $report, $revision, $actor, 'supervisor', $decision, $comments, $status, $note);
                 $this->notifications->supervisorDecision($staff, $report, $revision, $approve);
 
                 (new UserAccount($this->db))->audit(
                     $approve ? 'supervisor_report_approved' : 'supervisor_report_returned',
-                    $actor, $staff, 'daily_report', $report, ['revision' => $revision, 'status' => $status]
+                    $actor, $staff, 'daily_report', $report, ['revision' => $revision, 'status' => $status, 'confidential_note_recorded' => $note !== null]
                 );
             });
         } catch (PDOException $error) {

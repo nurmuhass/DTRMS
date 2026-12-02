@@ -19,13 +19,12 @@ final class Notifications
     public function submission(int $staff, int $report, int $revision): void
     {
         $this->publish($staff, 'report_submitted', $report, (string) $revision);
-        $query = $this->db->prepare("SELECT a.id, a.supervisor_id FROM supervisor_assignments a
+        $query = $this->db->prepare("SELECT a.supervisor_id FROM effective_staff_supervisors a
             JOIN users u ON u.id = a.supervisor_id AND u.is_active JOIN roles r ON r.id = u.role_id AND r.code = 'supervisor'
-            WHERE a.current_staff_id = ?");
+            WHERE a.staff_id = ? AND a.supervisor_id <> a.staff_id");
         $query->execute([$staff]);
-        $assignment = $query->fetch();
-        if ($assignment) {
-            $this->publish((int) $assignment['supervisor_id'], 'report_assigned', $report, $revision . ':' . $assignment['id']);
+        foreach ($query->fetchAll(PDO::FETCH_COLUMN) as $supervisor) {
+            $this->publish((int) $supervisor, 'report_assigned', $report, (string) $revision);
         }
     }
 
@@ -55,15 +54,15 @@ final class Notifications
         }
     }
 
-    public function publish(int $user, string $type, ?int $report, string $period): bool
+    public function publish(int $user, string $type, ?int $report, string $period, ?int $absence = null, ?int $schedule = null, ?string $message = null, ?string $scheduleWeek = null, ?int $employeeLeave = null): bool
     {
         if (!$this->db->inTransaction()) {
             throw new LogicException('Notification publishing requires a transaction.');
         }
         $key = hash('sha256', implode(':', [$user, $type, $report ?? 0, $period]));
-        $insert = $this->db->prepare('INSERT INTO notification_events (event_key, user_id, report_id, type, message)
-            VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = notification_events.id');
-        $insert->execute([$key, $user, $report, $type, NotificationText::message($type)]);
+        $insert = $this->db->prepare('INSERT INTO notification_events (event_key, user_id, report_id, type, message, absence_id, weekly_schedule_id, schedule_week, employee_leave_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = notification_events.id');
+        $insert->execute([$key, $user, $report, $type, $message ?? NotificationText::message($type), $absence, $schedule, $scheduleWeek, $employeeLeave]);
         if ($insert->rowCount() === 0) {
             return false;
         }
@@ -114,8 +113,10 @@ final class Notifications
     public function recent(int $user, int $limit = 6, int $offset = 0): array
     {
         $query = $this->db->prepare('SELECT n.id, n.report_id, n.type, n.message, n.read_at, n.created_at,
-            r.reference_number, r.staff_id, a.supervisor_id FROM notifications n LEFT JOIN daily_reports r ON r.id = n.report_id
-            LEFT JOIN supervisor_assignments a ON a.current_staff_id = r.staff_id
+            r.reference_number, r.staff_id, a.supervisor_id, event.absence_id, event.employee_leave_id, COALESCE(schedule.week_start,event.schedule_week) AS week_start, COALESCE(schedule.user_id, IF(event.schedule_week IS NULL,NULL,event.user_id)) AS schedule_staff FROM notifications n
+            LEFT JOIN notification_events event ON event.id = n.notification_event_id
+            LEFT JOIN staff_weekly_schedules schedule ON schedule.id=event.weekly_schedule_id LEFT JOIN daily_reports r ON r.id = n.report_id
+            LEFT JOIN effective_staff_supervisors a ON a.staff_id = r.staff_id AND a.supervisor_id = n.user_id
             WHERE n.user_id = ? ORDER BY n.created_at DESC, n.id DESC LIMIT ' . min(20, max(1, $limit)) . ' OFFSET ' . max(0, $offset));
         $query->execute([$user]);
         return $query->fetchAll();

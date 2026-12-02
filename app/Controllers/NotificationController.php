@@ -87,9 +87,18 @@ final class NotificationController
             }
         }
         $viewable = array_fill_keys($this->reviews->viewableIds($hrReportIds), true);
+        $schedulePath = WeeklyScheduleController::managementPath($actor);
         foreach ($rows as &$row) {
             $id = (int) $row['report_id'];
+            $week = !empty($row['week_start']) ? (new \DateTimeImmutable($row['week_start']))->format('o-\WW') : null;
             $row['url'] = match (true) {
+                $staff && $week !== null && (int) $row['schedule_staff'] === (int) $actor['id']
+                    => '/staff/schedule?' . http_build_query(['week'=>$week]),
+                $schedulePath !== null && $week !== null && $row['type'] === 'weekly_schedule_report_review'
+                    => $schedulePath . '?' . http_build_query(['week'=>$week,'staff'=>$row['schedule_staff']]),
+                !empty($row['employee_leave_id']) => '/leave/view?id=' . (int) $row['employee_leave_id'],
+                in_array($row['type'], ['leave_configuration','leave_report_conflict'], true) => '/leave/review',
+                !empty($row['absence_id']) && ($staff || $supervisor || $hr) => '/absences?id=' . (int) $row['absence_id'],
                 $id > 0 && $staff && (int) $row['staff_id'] === (int) $actor['id'] => '/staff/reports/view?id=' . $id,
                 $id > 0 && $supervisor && (int) $row['supervisor_id'] === (int) $actor['id'] => '/supervisor/report?id=' . $id,
                 isset($viewable[$id]) && $row['type'] === 'report_pending_hr' => '/hr/reports/view?id=' . $id,

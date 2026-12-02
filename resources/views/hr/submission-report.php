@@ -16,8 +16,13 @@ $status = $report['status'];
     <section class="card staff-panel">
         <?php require $directory . '/staff/status.php'; ?>
         <?php if (in_array($status, \Dtrms\Services\DailyReporting::RETURNED, true)): ?><p>Submitted · Requires correction</p><?php endif; ?>
-        <p class="intro">Staff-entered attendance</p>
+        <p class="intro">The entry timestamp records when the report was opened.</p>
         <?php $fields = ($data['revisions'][0]['fields'] ?? $report) + ['report_date' => $report['report_date']];
+        $fields['entry_opened_at'] = $report['entry_opened_at'];
+        if (!empty($report['entry_corrected_at'])) {
+            $fields['working_minutes'] = $report['working_minutes'];
+        }
+        $fields['entry_corrected_at'] = $report['entry_corrected_at'];
         require $directory . '/staff/report-fields.php'; ?>
     </section>
     <?php require $directory . '/report-review-history.php'; ?>

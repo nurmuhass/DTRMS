@@ -36,6 +36,90 @@ function initializePortal() {
         row.append(input, toggle);
     }
 
+    const reportForm = document.querySelector('.staff-report-form');
+    if (reportForm) {
+        const loaded = performance.now();
+        const serverTime = Number(reportForm.dataset.reportNow) * 1000;
+        const lagos = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23'
+        });
+        const reportDate = reportForm.querySelector('#report_date');
+        const manual = reportForm.querySelector('[data-manual-end]');
+        const end = manual.querySelector('input');
+        const information = reportForm.querySelector('#additional_information');
+        const earlyWarning = reportForm.querySelector('#report-early-warning');
+        const backdatedWarning = reportForm.querySelector('#report-backdated-warning');
+        function syncReportTimes() {
+            const parts = Object.fromEntries(lagos.formatToParts(serverTime + performance.now() - loaded)
+                .map(({ type, value }) => [type, value]));
+            const today = [parts.year, parts.month, parts.day].join('-');
+            const selected = reportDate.value;
+            const needsEnd = selected !== '' && selected !== today && reportForm.dataset.fixedEnd !== '1';
+            manual.hidden = !needsEnd;
+            end.disabled = !needsEnd;
+            end.required = needsEnd;
+            reportForm.querySelector('[data-automatic-end]').hidden = needsEnd;
+            earlyWarning.hidden = selected !== today || Number(parts.hour) >= 17;
+            backdatedWarning.hidden = selected === '' || selected >= today;
+            information.required = !earlyWarning.hidden || !backdatedWarning.hidden;
+            information.setAttribute('aria-describedby', [
+                'additional-information-hint', !earlyWarning.hidden && earlyWarning.id, !backdatedWarning.hidden && backdatedWarning.id
+            ].filter(Boolean).join(' '));
+        }
+        syncReportTimes();
+        reportDate.addEventListener('change', syncReportTimes);
+        window.setInterval(syncReportTimes, 1000);
+        reportForm.addEventListener('submit', (event) => {
+            if (event.submitter?.value !== 'submit') return;
+            for (const field of reportForm.querySelectorAll('textarea[required]')) {
+                if (field.value.trim() !== '') continue;
+                field.value = '';
+                field.reportValidity();
+                event.preventDefault();
+                return;
+            }
+        });
+    }
+
+    const leaveForm = document.querySelector('[data-employee-leave]');
+    if (leaveForm) {
+        const type = leaveForm.querySelector('#leave-type');
+        const start = leaveForm.querySelector('#leave-start');
+        const end = leaveForm.querySelector('#leave-end');
+        const documentInput = leaveForm.querySelector('#leave-document');
+        const output = leaveForm.querySelector('[data-leave-days]');
+        let pending;
+        async function calculate() {
+            pending?.abort();
+            documentInput.required = documentInput.dataset.existingDocument !== '1'
+                && type.selectedOptions[0]?.dataset.documentRequired === '1';
+            if (!type.value || !start.value || !end.value) {
+                output.textContent = 'Choose a leave type and dates to calculate working days.';
+                return;
+            }
+            const request = new AbortController();
+            pending = request;
+            output.textContent = 'Calculating working days…';
+            const query = new URLSearchParams({ type: type.value, start: start.value, end: end.value });
+            try {
+                const response = await fetch('/leave/days?' + query, {
+                    headers: { Accept: 'application/json' }, signal: request.signal
+                });
+                const data = await response.json();
+                if (!request.signal.aborted) {
+                    if (response.ok) documentInput.required = documentInput.dataset.existingDocument !== '1' && data.document_required;
+                    output.textContent = response.ok
+                        ? data.days + ' working ' + (data.days === 1 ? 'day' : 'days') + ' requested · ' + data.calendar_days + ' calendar days'
+                        : (data.error ?? 'Working days could not be calculated.');
+                }
+            } catch (error) {
+                if (error.name !== 'AbortError') output.textContent = 'Working days could not be calculated. Try changing the dates again.';
+            }
+        }
+        [type, start, end].forEach(field => field.addEventListener('change', calculate));
+        calculate();
+    }
+
     document.querySelector('[data-print-report]')?.addEventListener('click', () => window.print());
     const themeButton = document.querySelector('[data-theme-toggle]');
     function updateTheme() {
@@ -107,7 +191,7 @@ function initializePortal() {
 
         document.addEventListener('submit', (event) => {
             const form = event.target;
-            if (!(form instanceof HTMLFormElement) || confirmedForm === form) {
+            if (event.defaultPrevented || !(form instanceof HTMLFormElement) || confirmedForm === form) {
                 return;
             }
             const message = event.submitter?.dataset.confirm || form.dataset.confirm;

@@ -14,6 +14,12 @@
                 <?php if (\Dtrms\Middleware\Access::permits($principal, 'hr_review_reports', 'hr_manager')): ?>
                     <a class="nav-link" href="/hr"<?= str_starts_with($view, 'hr-review/') ? ' aria-current="location"' : '' ?>>HR reporting dashboard</a>
                 <?php endif; ?>
+                <?php if (\Dtrms\Controllers\StaffAbsenceController::canRead($principal)): ?>
+                    <a class="nav-link" href="/absences"<?= $view === 'absences/index' ? ' aria-current="page"' : '' ?>>Scheduled-day absences</a>
+                <?php endif; ?>
+                <?php if (in_array('portal_access', $principal['permissions'], true)): ?>
+                    <a class="nav-link" href="/leave"<?= $view === 'employee-leave/index' ? ' aria-current="page"' : '' ?>>Leave Management</a>
+                <?php endif; ?>
                 <a class="nav-link" href="/notifications"<?= $view === 'notifications' ? ' aria-current="page"' : '' ?>>Notifications</a>
                 <?php if (\Dtrms\Services\ReportingAccess::scope($principal) !== null): ?>
                     <a class="nav-link" href="/reports/analytics"<?= $view === 'analytics/dashboard' ? ' aria-current="page"' : '' ?>>Reporting and analytics</a>

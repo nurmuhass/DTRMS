@@ -54,4 +54,39 @@ final class HrApproval
             ApprovalDecision::translateConflict($error);
         }
     }
+    public function correctEntry(int $actor, int $report, mixed $input, mixed $reason): void
+    {
+        $known = $this->reviews->find($report);
+        if (!$known || (int) $known['staff_id'] === $actor) {
+            throw new DomainException('This report is unavailable for correction.', 404);
+        }
+        if (!is_string($input) || !is_string($reason) || strlen($reason) > 16000) {
+            throw new DomainException('Choose a valid entry date and time and supply a reason.', 422);
+        }
+        $reason = ApprovalDecision::comments('returned',$reason);
+        $time = \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $input, new \DateTimeZone('Africa/Lagos'));
+        if (!$time || $time->format('Y-m-d\TH:i') !== $input || $time > new \DateTimeImmutable()) {
+            throw new DomainException('Choose a valid entry date and time up to the present.', 422);
+        }
+        $utc = $time->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        Database::transaction($this->db,function () use ($actor,$report,$known,$utc,$reason): void {
+            $staff = (int) $known['staff_id'];
+            $current = $this->reviews->lock($staff,$report);
+            if (!$current || !$current['entry_opened_at'] || !$this->reviews->canDecide($actor)) {
+                throw new DomainException('This entry time cannot be corrected.', 403);
+            }
+            $minutes = match (true) {
+                !empty($current['work_ended_at']) => DailyReporting::duration($utc, $current['work_ended_at'], $current['report_date']),
+                $current['submission_timing'] === 'backdated' && !empty($current['work_end_time'])
+                    => DailyReporting::historicalDuration($utc, $current['work_end_time'], $current['report_date']),
+                default => $current['working_minutes'],
+            };
+            $update = $this->db->prepare('UPDATE daily_reports SET entry_corrected_at=?,working_minutes=?,lock_version=lock_version+1 WHERE id=?');
+            $update->execute([$utc,$minutes,$report]);
+            (new UserAccount($this->db))->audit('report_entry_time_corrected',$actor,$staff,'daily_report',$report,[
+                'original'=>$current['entry_opened_at'],'previous'=>$current['entry_corrected_at'] ?? $current['entry_opened_at'],
+                'new'=>$utc,'reason'=>$reason,'previous_minutes'=>$current['working_minutes'],'new_minutes'=>$minutes,
+            ]);
+        });
+    }
 }

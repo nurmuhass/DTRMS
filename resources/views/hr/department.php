@@ -42,3 +42,47 @@ $values = $data['values'];
         </form>
     </section>
 <?php endif; ?>
+
+<?php if ($department): ?>
+<section class="card staff-panel">
+    <h2>Department supervisors</h2>
+    <?php if ($department['is_active']): ?>
+    <form method="post" action="/hr-manager/departments/supervision?id=<?= $id ?>">
+        <?php require $directory . '/auth/csrf.php'; ?>
+        <div class="form-field"><label for="department-supervisor">Supervisor</label>
+            <select id="department-supervisor" name="supervisor_id" required>
+                <option value="">Select a supervisor</option>
+                <?php foreach ($data['supervisors'] as $candidate): ?>
+                    <option value="<?= (int) $candidate['id'] ?>"><?= e($candidate['name']) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="form-field"><label for="assignment-role">Assignment</label>
+            <select id="assignment-role" name="assignment_role">
+                <option value="primary">Set primary supervisor</option>
+                <option value="backup">Assign as backup</option>
+                <option value="remove">End assignment</option>
+            </select>
+        </div>
+        <button class="button">Save supervisor assignment</button>
+    </form>
+    <?php endif; ?>
+    <h3>Current and previous assignments</h3>
+    <ul class="report-activity">
+        <?php foreach ($data['supervisionHistory'] as $assignment): ?>
+            <li>
+                <strong><?= e($assignment['name']) ?> · <?= e(ucfirst($assignment['assignment_role'])) ?></strong>
+                <span><?= e(report_timestamp($assignment['started_at'])) ?> to <?= e($assignment['ended_at'] ? report_timestamp($assignment['ended_at']) : 'Present') ?></span>
+                <?php if (!$assignment['ended_at'] && $department['is_active']): ?>
+                    <form method="post" action="/hr-manager/departments/supervision?id=<?= $id ?>">
+                        <?php require $directory . '/auth/csrf.php'; ?>
+                        <input type="hidden" name="supervisor_id" value="<?= (int) $assignment['supervisor_id'] ?>">
+                        <button class="button button-secondary" name="assignment_role" value="remove">End assignment</button>
+                    </form>
+                <?php endif; ?>
+            </li>
+        <?php endforeach; ?>
+        <?php if (!$data['supervisionHistory']): ?><li>No department supervisors assigned.</li><?php endif; ?>
+    </ul>
+</section>
+<?php endif; ?>

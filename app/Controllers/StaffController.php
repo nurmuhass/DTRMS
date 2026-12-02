@@ -8,6 +8,8 @@ use DomainException;
 use Dtrms\Core\View;
 use Dtrms\Middleware\Access;
 use Dtrms\Models\StaffReports;
+use Dtrms\Models\WeeklySchedules;
+use Dtrms\Services\WeeklyCompliance;
 use Dtrms\Services\BrowserSession;
 use Dtrms\Services\DailyReporting;
 
@@ -17,6 +19,7 @@ final class StaffController
         private StaffReports $reports,
         private DailyReporting $reporting,
         private BrowserSession $browser,
+        private WeeklySchedules $schedules,
         private array $workPolicy = []
     ) {
     }
@@ -26,8 +29,22 @@ final class StaffController
         $staff = (int) $actor['id'];
         $month = new DateTimeImmutable('first day of this month');
 
+        $start = $this->schedules->start();
+        $weeks = [];
+        $current = WeeklyCompliance::week(new DateTimeImmutable());
+        foreach ([$current,$current->modify('+7 days')] as $week) {
+            if ($week->format('Y-m-d') >= $start && $start !== '') {
+                $schedule = $this->schedules->get($staff,$week->format('Y-m-d'));
+                $status = $schedule['status'] ?? null;
+                if ($week <= $current && empty($schedule['unlocked_at']) && in_array($status,WeeklySchedules::CONFIRMED,true)) {
+                    $status = 'locked';
+                }
+                $weeks[] = ['week'=>$week,'schedule'=>$schedule,'status'=>$status];
+            }
+        }
         return $this->render($actor, 'dashboard', 'Staff dashboard', [
             'counts' => $this->reports->counts($staff),
+            'weeks' => $weeks,
             'recent' => $this->reports->recent($staff),
             'month' => $month->format('F Y'),
             'attendance' => $this->reports->attendance(
@@ -91,7 +108,7 @@ final class StaffController
             if (!in_array($action, ['draft', 'submit'], true)) {
                 throw new DomainException('Choose to save or submit this report.');
             }
-            foreach (['report_date', 'arrival_time', 'work_start_time', 'work_end_time', 'content',
+            foreach (['report_date', 'work_end_time', 'content', 'additional_information',
                 'achievement', 'challenges', 'declared', 'lock_version'] as $field) {
                 $value = $_POST[$field] ?? '';
                 if (!is_string($value) || strlen($value) > 16000 || !mb_check_encoding($value, 'UTF-8')) {
@@ -100,7 +117,14 @@ final class StaffController
                 $input[$field] = trim($value);
             }
 
-            $saved = $this->reporting->save($staff, $id, $input, $action === 'submit', new DateTimeImmutable('today'));
+            $entryKey = $_POST['entry_key'] ?? '';
+            $opened = is_string($entryKey) ? ($_SESSION['report_entry_times'][$entryKey] ?? null) : null;
+            if ($id === null && $entryKey !== '' && $opened === null) {
+                throw new DomainException('This report form has expired. Review the new entry time before saving.');
+            }
+            $saved = $this->reporting->save($staff, $id, $input, $action === 'submit', new DateTimeImmutable(),
+                $opened);
+            if (is_string($entryKey)) unset($_SESSION['report_entry_times'][$entryKey]);
             $_SESSION['staff_notice'] = $action === 'submit' ? 'Report sent to your supervisor.' : 'Report changes saved.';
             return Access::redirect('/staff/reports/view?id=' . $saved);
         } catch (DomainException $error) {
@@ -123,7 +147,7 @@ final class StaffController
         }
 
         $profile = $this->reports->profile($staff);
-        $today = new DateTimeImmutable('today');
+        $today = new DateTimeImmutable('today', new \DateTimeZone('Africa/Lagos'));
         $returned = in_array($report['status'] ?? '', DailyReporting::RETURNED, true);
         $returnNote = null;
         if ($returned) {
@@ -132,6 +156,18 @@ final class StaffController
                     $returnNote = $approval;
                     break;
                 }
+            }
+        }
+        $entryKey = '';
+        $opened = $report['entry_opened_at'] ?? null;
+        if (!$report) {
+            $entryKey = $error !== null && is_string($_POST['entry_key'] ?? null) ? $_POST['entry_key'] : '';
+            $opened = $_SESSION['report_entry_times'][$entryKey] ?? null;
+            if ($opened === null) {
+                $entryKey = bin2hex(random_bytes(16));
+                $opened = gmdate('Y-m-d H:i:s');
+                $_SESSION['report_entry_times'] = array_slice($_SESSION['report_entry_times'] ?? [], -19, null, true);
+                $_SESSION['report_entry_times'][$entryKey] = $opened;
             }
         }
         $fields = $input + ($report ?? []) + ['report_date' => $today->format('Y-m-d')];
@@ -143,7 +179,7 @@ final class StaffController
             'profileReady' => !empty($profile['staff_code']) && !empty($profile['department_active']),
             'hasSupervisor' => $this->reports->hasSupervisor($staff),
             'fields' => $fields, 'dateLimit' => DailyReporting::dateLimit($profile, $today),
-            'report' => $report, 'returned' => $returned, 'returnNote' => $returnNote,
+            'entryKey' => $entryKey, 'entryOpened' => $opened, 'report' => $report, 'returned' => $returned, 'returnNote' => $returnNote,
             'error' => $error, 'textLimit' => DailyReporting::TEXT_LIMIT, 'workPolicy' => $this->workPolicy,
         ]);
     }

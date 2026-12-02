@@ -8,6 +8,7 @@
         <?php endif; ?>
     </div>
 </div>
+<?php if ($report['supervised_revision']): ?>
 <section class="card staff-panel">
     <h2>Supervisor approval</h2>
     <dl class="report-facts">
@@ -18,12 +19,18 @@
     <h3>Supervisor comments</h3>
     <p class="report-text"><?= e($report['supervisor_comments'] ?? 'No comment provided.') ?></p>
 </section>
+<?php endif; ?>
 <div class="review-layout">
 <section class="card staff-panel">
-    <h2>Supervisor-approved submission</h2>
-    <p class="intro">Attendance times were entered by the staff member.</p>
+    <h2><?= $report['supervised_revision'] ? 'Supervisor-approved submission' : 'Submission with a supervisor note' ?></h2>
+    <p class="intro">The entry time records when the report was opened. The system records same-day end times at submission. Staff enter historical end times.</p>
     <?php
     $fields = ($data['revisions'][0]['fields'] ?? ['content' => $report['content']]) + ['report_date' => $report['report_date']];
+    $fields['entry_opened_at'] = $report['entry_opened_at'];
+    if (!empty($report['entry_corrected_at'])) {
+        $fields['working_minutes'] = $report['working_minutes'];
+    }
+    $fields['entry_corrected_at'] = $report['entry_corrected_at'];
     require $directory . '/staff/report-fields.php';
     ?>
 </section>
@@ -46,4 +53,30 @@
     </section>
 <?php endif; ?>
 </div>
+<?php if ($data['canCorrectEntry']): ?>
+<section class="card staff-panel">
+    <h2>Correct displayed entry time</h2>
+    <p class="intro">The original server timestamp remains in the record.</p>
+    <form method="post" action="/hr/reports/entry-time?id=<?= (int) $report['id'] ?>">
+        <?php require $directory . '/auth/csrf.php'; ?>
+        <div class="form-field"><label for="entry-time">Corrected entry date and time (<?= e(date_default_timezone_get()) ?>)</label>
+            <input type="datetime-local" id="entry-time" name="entry_time" required></div>
+        <div class="form-field"><label for="entry-reason">Reason for correction</label>
+            <textarea id="entry-reason" name="reason" maxlength="4000" required></textarea></div>
+        <button class="button button-secondary">Record correction</button>
+    </form>
+</section>
+<?php endif; ?>
+<?php if ($data['entryCorrections']): ?>
+<section class="card staff-panel">
+    <h2>Entry time correction history</h2>
+    <ul class="report-activity">
+        <?php foreach ($data['entryCorrections'] as $correction): $change = json_decode($correction['metadata'],true); ?>
+            <li><strong><?= e($correction['name']) ?> · <?= e(report_timestamp($correction['created_at'])) ?></strong>
+                <span><?= e(report_timestamp($change['previous'])) ?> to <?= e(report_timestamp($change['new'])) ?></span>
+                <p class="report-text"><?= e($change['reason']) ?></p></li>
+        <?php endforeach; ?>
+    </ul>
+</section>
+<?php endif; ?>
 <?php require $directory . '/report-review-history.php'; ?>

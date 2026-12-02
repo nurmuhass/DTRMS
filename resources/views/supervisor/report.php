@@ -12,6 +12,11 @@
     <p class="intro">Attendance times in this report were entered by the staff member.</p>
     <?php
     $fields = ($data['revisions'][0]['fields'] ?? ['content' => $report['content']]) + ['report_date' => $report['report_date']];
+    $fields['entry_opened_at'] = $report['entry_opened_at'];
+    if (!empty($report['entry_corrected_at'])) {
+        $fields['working_minutes'] = $report['working_minutes'];
+    }
+    $fields['entry_corrected_at'] = $report['entry_corrected_at'];
     require $directory . '/staff/report-fields.php';
     ?>
 </section>
@@ -25,6 +30,11 @@
                 <label for="comments">Supervisor comments</label>
                 <textarea id="comments" name="comments" rows="5" maxlength="<?= (int) $data['commentLimit'] ?>" aria-describedby="comment-hint"><?= e($data['comments']) ?></textarea>
                 <small id="comment-hint">Enter a correction reason when returning the report.</small>
+            </div>
+            <div class="form-field">
+                <label for="note-to-hr">Supervisor note to HR (optional)</label>
+                <textarea id="note-to-hr" name="note_to_hr" rows="3" maxlength="<?= (int) $data['commentLimit'] ?>"><?= e($data['note']) ?></textarea>
+                <small>Only authorized HR reviewers can read this note.</small>
             </div>
             <div class="report-actions">
                 <button class="button" name="decision" value="approved" data-confirm="Approve this submission and send it to HR?">Approve report</button>

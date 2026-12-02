@@ -12,9 +12,10 @@ final class AdministrativeRoles
 {
     private const MANAGED = [
         'staff' => ['staff_workspace'],
-        'supervisor' => ['supervisor_workspace'],
-        'hr_officer' => ['hr_officer_workspace', 'hr_review_reports', 'hr_decide_reports', 'hr_export_reports'],
-        'hr_manager' => ['hr_manager_workspace', 'hr_review_reports', 'hr_decide_reports', 'hr_manage_organization', 'hr_manage_officers', 'hr_export_reports'],
+        'supervisor' => ['supervisor_workspace', 'manage_staff_weekly_schedules'],
+        'hr_officer' => ['hr_officer_workspace', 'hr_review_reports', 'hr_decide_reports', 'hr_export_reports', 'manage_staff_weekly_schedules', 'employee_leave_hr', 'employee_leave_payment'],
+        'hr_manager' => ['hr_manager_workspace', 'hr_review_reports', 'hr_decide_reports', 'hr_manage_organization', 'hr_manage_officers', 'hr_export_reports', 'employee_leave_hr', 'employee_leave_payment'],
+        'internal_control' => ['employee_leave_control'],
         'system_admin' => [],
     ];
 

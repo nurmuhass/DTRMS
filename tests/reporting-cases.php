@@ -14,7 +14,7 @@ $dayQuery = http_build_query(['from' => $yesterday, 'until' => $yesterday, 'depa
     'staff' => $owner, 'supervisor' => $otherReviewerId, 'status' => 'hr_approved']);
 $hrAnalytics = $hr->request($analyticsPath . '?' . $dayQuery, 200);
 expect($hrAnalytics->contains($nightReference) && $hrAnalytics->contains('data-report-charts')
-    && $hrAnalytics->contains('Staff-entered arrival times'), 'analytics use scoped filters and actual report reference');
+    && $hrAnalytics->contains('System-recorded entry'), 'analytics use scoped filters and actual report reference');
 expect(!$hrAnalytics->contains($row['reference_number']), 'range excludes another reporting date');
 expect($hr->request('/assets/chart.umd.min.js', 200)->contains('Chart.js v4.5.1'), 'same-origin Chart.js is served');
 $hr->request($analyticsPath . '?from=2026-02-30&until=2026-03-01', 422);
@@ -43,16 +43,16 @@ $makeSummary = static function (string $day, string $status = '') use ($summaryM
 $monthRow = $makeSummary($yesterday, 'submitted');
 $department = $monthRow['departments'][0];
 expect($department['staff'] === 1 && $department['expected'] === 1 && $department['actual'] === 1
-    && $department['missing'] === 0 && $department['completion'] === 100.0 && $monthRow['stats']['submitted'] === 0,
-    'monthly targets count all statuses while charts honor the status filter');
+    && $department['missing'] === 1 && $department['completion'] === 0.0 && $monthRow['stats']['submitted'] === 0,
+    'monthly targets retain the late backdated report as actual without credit, while charts honor the status filter');
 $pendingRow = $makeSummary($pendingDate)['departments'][0];
-expect($pendingRow['pending'] === 1 && $pendingRow['actual'] === 1 && $pendingRow['missing'] === 0, 'pending review is a submission');
+expect($pendingRow['pending'] === 1 && $pendingRow['actual'] === 1 && $pendingRow['missing'] === 1, 'a late report pending review is an actual submission without deadline credit');
 $missingRow = $makeSummary($today->modify('-9 days')->format('Y-m-d'))['departments'][0];
 expect($missingRow['actual'] === 0 && $missingRow['missing'] === 1, 'eligible person-date without a submission is missing');
 $dayAttendance = $summaryModel->build('staff', $owner, ReportFilters::parse(['from' => $date, 'until' => $date], $asOf), $asOf);
-expect($dayAttendance['stats']['late'] === 1 && $dayAttendance['stats']['assessed'] === 1, 'official start and grace classify late staff-entered arrival');
+expect(!isset($dayAttendance['stats']['late']) && $dayAttendance['stats']['minutes'] === (int) $submitted['working_minutes'], 'recorded duration is shown without inferring lateness');
 $overnightAttendance = $makeSummary($yesterday);
-expect($overnightAttendance['stats']['assessed'] === 0 && $overnightAttendance['stats']['minutes'] === 285, 'overnight duration retained outside lateness assessment');
+expect($overnightAttendance['stats']['minutes'] === 0, 'backdated report does not invent a work duration');
 
 if (!class_exists(Xlsx::class) || !class_exists(\Dompdf\Dompdf::class)) {
     expect(!in_array('--require-excel', $argv, true), 'export libraries available');
@@ -111,14 +111,14 @@ foreach ($book->getSheet(0)->getRowIterator(5) as $record) {
 expect($literal === DataType::TYPE_STRING, 'formula-like text is exported as an Excel string');
 $book->disconnectWorksheets();
 $workbooks = ['department' => 'Departmental monthly summary', 'staff' => 'Staff submissions',
-    'attendance' => 'Staff-entered attendance', 'approval' => 'Approval activity'];
+    'attendance' => 'Recorded work times', 'approval' => 'Approval activity'];
 foreach ($workbooks as $type => $title) {
     $response = $hr->request($exportPath . '?type=' . $type . '&' . $dayQuery, 200);
     $book = $loadWorkbook($response->body());
     expect($book->getActiveSheet()->getTitle() === $title && $book->getActiveSheet()->getHighestDataRow() >= 5,
         "$type workbook has database rows");
     if ($type === 'department') {
-        expect($book->getActiveSheet()->getCell('E5')->getValue() === 1 && $book->getActiveSheet()->getCell('F5')->getValue() === 0,
+        expect($book->getActiveSheet()->getCell('E5')->getValue() === 1 && $book->getActiveSheet()->getCell('F5')->getValue() === 1,
             'departmental workbook reports correct actual and missing totals');
     }
     if (is_string($fixtureFolder) && is_dir($fixtureFolder)) {
@@ -136,7 +136,7 @@ if (is_string($fixtureFolder) && is_dir($fixtureFolder)) {
     file_put_contents($fixtureFolder . '/individual.xlsx', $xlsx);
     file_put_contents($fixtureFolder . '/administrative.xlsx', $adminWorkbook);
 }
-echo "PASS: report filters, monthly metrics, attendance and lateness, PDF and all Excel exports, scope and formula safety\n";
+echo "PASS: report filters, monthly metrics, system entry times and attendance, PDF and all Excel exports, scope and formula safety\n";
 
 expect((int) $db->query("SELECT COUNT(*) FROM audit_logs WHERE event='administrative_summary_exported' AND actor_id=$adminId")->fetchColumn() > 0,
     'administrative export writes an audit event');

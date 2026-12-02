@@ -1,6 +1,12 @@
 <div class="report-heading">
     <div><h1>HR reporting dashboard</h1><p class="intro">Organizational reports and departmental submissions.</p></div>
+    <a class="button button-secondary" href="/absences">Review scheduled-day absences</a>
     <a class="button" href="/hr/reports">Open approval queue</a>
+    <?php if (\Dtrms\Middleware\Access::permits($data['principal'],\Dtrms\Services\EmployeeLeave::HR)): ?>
+        <a class="button button-secondary" href="/leave/review">Employee leave workflow</a>
+    <?php endif; ?>
+    <?php $manageSchedules = \Dtrms\Controllers\WeeklyScheduleController::managementPath($data['principal']); ?>
+    <?php if ($manageSchedules !== null): ?><a class="button button-secondary" href="<?= e($manageSchedules) ?>">Manage weekly schedules</a><?php endif; ?>
 </div>
 <section class="staff-stats" aria-label="Organizational report totals">
     <?php foreach ([
@@ -13,6 +19,7 @@
         <div class="staff-stat card"><span><?= e($label) ?></span><strong><?= (int) $data['counts'][$key] ?></strong></div>
     <?php endforeach; ?>
 </section>
+<?php require $directory . '/records/duty-overview.php'; ?>
 <section class="card staff-panel">
     <h2>Departmental submission statistics</h2>
     <div class="table-scroll" role="region" aria-label="Departmental submission statistics" tabindex="0">
@@ -31,3 +38,15 @@
         </table>
     </div>
 </section>
+
+<?php if ($data['notes']): ?>
+<section class="card staff-panel">
+    <h2>Recent supervisor notes to HR</h2>
+    <ul class="report-activity">
+        <?php foreach ($data['notes'] as $note): ?>
+            <li><a href="/hr/reports/view?id=<?= (int) $note['id'] ?>"><?= e(report_reference($note)) ?></a>
+                <span><?= e($note['name']) ?> · <?= e(report_timestamp($note['created_at'])) ?></span></li>
+        <?php endforeach; ?>
+    </ul>
+</section>
+<?php endif; ?>

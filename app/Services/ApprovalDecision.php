@@ -35,11 +35,12 @@ final class ApprovalDecision
         string $stage,
         string $decision,
         ?string $comments,
-        string $status
+        string $status,
+        ?string $noteToHr = null
     ): void {
-        $insert = $db->prepare('INSERT INTO report_approvals (report_id, revision_number, reviewer_id, stage, decision, comments)
-            VALUES (?, ?, ?, ?, ?, ?)');
-        $insert->execute([$report, $revision, $reviewer, $stage, $decision, $comments]);
+        $insert = $db->prepare('INSERT INTO report_approvals (report_id, revision_number, reviewer_id, stage, decision, comments, note_to_hr)
+            VALUES (?, ?, ?, ?, ?, ?, ?)');
+        $insert->execute([$report, $revision, $reviewer, $stage, $decision, $comments, $noteToHr]);
         $update = $db->prepare('UPDATE daily_reports SET status = ?, lock_version = lock_version + 1 WHERE id = ?');
         $update->execute([$status, $report]);
     }

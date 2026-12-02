@@ -16,6 +16,7 @@ final class ReportExports
 {
     public static function individualFields(array $report, array $fields): array
     {
+        $minutes = !empty($report['entry_corrected_at']) ? $report['working_minutes'] : ($fields['working_minutes'] ?? null);
         return [
             ['Report reference', report_reference($report)],
             ['Staff name', $fields['reporter_name'] ?? $report['staff_name']],
@@ -23,10 +24,11 @@ final class ReportExports
             ['Department', $fields['department_name_snapshot'] ?? $report['department_name']],
             ['Reporting date', $report['report_date']],
             ['Status', \Dtrms\Models\StaffReports::STATUSES[$report['status']]],
-            ['Arrival time', report_clock($fields['arrival_time'] ?? null)],
-            ['Time started work', report_clock($fields['work_start_time'] ?? null)],
-            ['Time ended', report_clock($fields['work_end_time'] ?? null)],
-            ['Recorded work duration', isset($fields['working_minutes']) ? recorded_work_duration((int) $fields['working_minutes']) : null],
+            ['Time started work (system-recorded entry)', report_timestamp($report['entry_corrected_at'] ?? $report['entry_opened_at'] ?? null)],
+            ['Original system-recorded entry', report_timestamp($report['entry_opened_at'] ?? null)],
+            ['Submission timing', report_timing_label($fields + $report)],
+            [empty($fields['work_ended_at']) ? 'Time ended' : 'Time ended (system-recorded)', report_clock($fields['work_end_time'] ?? null)],
+            ['Recorded work duration', $minutes === null ? 'Unavailable' : recorded_work_duration((int) $minutes)],
             ['Shift', !empty($fields['overnight']) ? 'Overnight' : '—'],
             ['First submitted', report_timestamp($report['first_submitted_at'])],
             ['Last submitted', report_timestamp($report['submitted_at'])],
@@ -39,6 +41,7 @@ final class ReportExports
             ['Work description', $fields['content'] ?? null],
             ['Key achievement', $fields['achievement'] ?? null],
             ['Challenges encountered', $fields['challenges'] ?? null],
+            ['Additional information', $fields['additional_information'] ?? null],
         ];
     }
 
@@ -54,16 +57,16 @@ final class ReportExports
     {
         return array_map(static fn (array $row): array => [
             $row['month'], $row['name'], $row['staff'], $row['expected'], $row['actual'], $row['missing'],
-            $row['pending'], $row['supervisor'], $row['approved'], $row['returned'], $row['attendance'], $row['minutes'], $row['late'],
+            $row['pending'], $row['supervisor'], $row['approved'], $row['returned'], $row['attendance'], $row['minutes'],
             $row['completion'], $row['due_outstanding'],
         ], $departments);
     }
 
     public const DEPARTMENT_HEADS = ['Reporting month', 'Department', 'Staff', 'Expected submissions', 'Actual submissions',
         'Missing submissions', 'Pending review', 'Supervisor approved', 'HR approved', 'Returned', 'Attendance records',
-        'Work minutes', 'Late arrivals', 'Completion (%)', 'Outstanding already due'];
+        'Work minutes', 'Completion (%)', 'Outstanding already due'];
     public const ATTENDANCE_HEADS = ['Report reference', 'Reporting date', 'Staff name', 'Staff ID', 'Department',
-        'Staff-entered arrival', 'Work minutes', 'Arrival classification'];
+        'System-recorded entry', 'Time ended', 'Recorded work minutes'];
     public const INDIVIDUAL_APPROVAL_HEADS = ['Submission', 'Stage', 'Reviewer', 'Decision', 'Decided at', 'Comments'];
     public const APPROVAL_HEADS = ['Stage', 'Reviewer', 'Approvals', 'Returns'];
     public const STAFF_HEADS = ['Staff name', 'Staff ID', 'Department', 'Submitted reports', 'Pending review', 'HR approved'];

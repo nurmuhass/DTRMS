@@ -6,6 +6,9 @@
             <h3><?= $decision['stage'] === 'hr' ? 'HR' : 'Supervisor' ?> · <?= $decision['decision'] === 'approved' ? 'Approved' : 'Returned' ?></h3>
             <p class="intro"><?= e($decision['name']) ?> · Submission <?= (int) $decision['revision_number'] ?> · <?= e(report_timestamp($decision['created_at'])) ?></p>
             <p class="report-text"><?= e($decision['comments'] ?? 'No comment provided.') ?></p>
+            <?php if (!empty($decision['note_to_hr']) && \Dtrms\Middleware\Access::permits($data['principal'], 'hr_review_reports', ['hr_manager','hr_officer'])): ?>
+                <h4>Supervisor note to HR</h4><p class="report-text"><?= e($decision['note_to_hr']) ?></p>
+            <?php endif; ?>
         </article>
     <?php endforeach; ?>
 </section>

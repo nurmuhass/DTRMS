@@ -27,11 +27,9 @@ final class StaffReports
     {
         return $this->query(
             "SELECT u.name, u.staff_id AS staff_code, u.department_id, u.future_reports_through,
-                d.name AS department, d.is_active AS department_active,
-                schedule.earliest_arrival, schedule.latest_end
+                d.name AS department, d.is_active AS department_active
              FROM users u JOIN roles r ON r.id = u.role_id AND r.code = 'staff'
              LEFT JOIN departments d ON d.id = u.department_id
-             LEFT JOIN department_overnight_schedules schedule ON schedule.department_id = d.id
              WHERE u.id = ? AND u.is_active",
             [$staff]
         )->fetch() ?: null;
@@ -99,19 +97,20 @@ final class StaffReports
 
     public function attendance(int $staff, string $from, string $until): array
     {
-        return $this->query('SELECT COUNT(*) AS days, COALESCE(SUM(v.working_minutes), 0) AS minutes
+        return $this->query('SELECT COUNT(*) AS days, COALESCE(SUM(IF(r.entry_corrected_at IS NULL,v.working_minutes,r.working_minutes)), 0) AS minutes
             FROM daily_reports r
             JOIN report_revisions v ON v.report_id = r.id AND v.revision_number = (
                 SELECT MAX(s.revision_number) FROM report_revisions s
                 WHERE s.report_id = r.id AND s.submitted_at IS NOT NULL
             )
-            WHERE r.staff_id = ? AND r.report_date >= ? AND r.report_date < ? AND v.working_minutes IS NOT NULL',
+            WHERE r.staff_id = ? AND r.report_date >= ? AND r.report_date < ? AND IF(r.entry_corrected_at IS NULL,v.working_minutes,r.working_minutes) IS NOT NULL',
             [$staff, $from, $until])->fetch();
     }
 
-    public function approvals(int $staff, int $report): array
+    public function approvals(int $staff, int $report, bool $includeHrNote = false): array
     {
-        return $this->query('SELECT a.revision_number, a.stage, a.decision, a.comments, a.created_at, reviewer.name
+        return $this->query('SELECT a.revision_number, a.stage, a.decision, a.comments, a.created_at, reviewer.name'
+            . ($includeHrNote ? ', a.note_to_hr' : '') . '
             FROM report_approvals a JOIN daily_reports r ON r.id = a.report_id JOIN users reviewer ON reviewer.id = a.reviewer_id
             WHERE r.staff_id = ? AND r.id = ? ORDER BY a.revision_number DESC, a.created_at DESC, a.id DESC',
             [$staff, $report])->fetchAll();
@@ -131,15 +130,15 @@ final class StaffReports
 
     public function hasSupervisor(int $staff): bool
     {
-        return (bool) $this->query("SELECT 1 FROM supervisor_assignments a
+        return (bool) $this->query("SELECT 1 FROM effective_staff_supervisors a
             JOIN users s ON s.id = a.supervisor_id AND s.is_active
-            JOIN roles r ON r.id = s.role_id AND r.code = 'supervisor' WHERE a.current_staff_id = ?", [$staff])->fetchColumn();
+            JOIN roles r ON r.id = s.role_id AND r.code = 'supervisor' WHERE a.staff_id = ? AND a.supervisor_id <> a.staff_id", [$staff])->fetchColumn();
     }
 
     public function writeReport(int $staff, ?array $existing, array $record, ?string $submittedAt): int
     {
         $columns = [
-            'department_id', 'report_date', 'content', 'arrival_time', 'work_start_time', 'work_end_time',
+            'department_id', 'report_date', 'content', 'work_end_time', 'additional_information', 'work_ended_at', 'submission_timing',
             'achievement', 'challenges', 'declared', 'overnight', 'working_minutes',
             'reporter_name', 'reporter_staff_code', 'department_name_snapshot',
         ];
@@ -147,8 +146,8 @@ final class StaffReports
         $status = $submittedAt !== null ? 'submitted' : ($existing['status'] ?? 'draft');
 
         if ($existing === null) {
-            $columns = array_merge($columns, ['staff_id', 'reference_number', 'status', 'submitted_at', 'first_submitted_at', 'lock_version']);
-            $values = array_merge($values, [$staff, 'DTR-' . strtoupper(bin2hex(random_bytes(12))), $status, $submittedAt, $submittedAt, 1]);
+            $columns = array_merge($columns, ['staff_id', 'reference_number', 'status', 'submitted_at', 'first_submitted_at', 'lock_version', 'entry_opened_at']);
+            $values = array_merge($values, [$staff, 'DTR-' . strtoupper(bin2hex(random_bytes(12))), $status, $submittedAt, $submittedAt, 1, $record['entry_opened_at']]);
             $this->query('INSERT INTO daily_reports (' . implode(', ', $columns) . ') VALUES ('
                 . implode(', ', array_fill(0, count($values), '?')) . ')', $values);
             return (int) $this->db->lastInsertId();
@@ -172,7 +171,7 @@ final class StaffReports
     public function snapshot(int $report, int $revision, int $staff, array $record, ?string $submittedAt): void
     {
         $snapshot = array_intersect_key($record, array_flip([
-            'department_id', 'report_date', 'content', 'arrival_time', 'work_start_time', 'work_end_time',
+            'department_id', 'report_date', 'content', 'work_end_time', 'additional_information', 'work_ended_at', 'submission_timing', 'entry_opened_at',
             'achievement', 'challenges', 'declared', 'overnight', 'working_minutes',
             'reporter_name', 'reporter_staff_code', 'department_name_snapshot',
         ]));

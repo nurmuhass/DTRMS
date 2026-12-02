@@ -359,3 +359,36 @@ dialog .hr-actions { justify-content: end; }
     .hr-filters > .form-field { flex: 1 1 8rem; }
     .hr-pagination { gap: .35rem; }
 }
+.duty-overview { min-width: 0; margin-block: 1.25rem; }
+.duty-week-links { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; margin-block: .75rem 1rem; }
+.duty-overview .hr-filters .form-field { min-width: 0; max-width: 100%; }
+.duty-overview .hr-filters select { width: 100%; }
+.duty-roster { display: grid; gap: .75rem; }
+.duty-person { min-width: 0; border: 1px solid var(--border); border-radius: .6rem; padding: .75rem; }
+.duty-person-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; margin-bottom: .7rem; }
+.duty-person-heading h3 { margin: 0; }
+.duty-person-heading > div { min-width: 0; overflow-wrap: anywhere; }
+.duty-person-state { margin-inline-start: auto !important; font-size: .85rem; }
+.duty-person-state span { display: block; }
+.duty-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .35rem; margin: 0; padding: 0; list-style: none; }
+.duty-day { display: grid; align-content: start; gap: .2rem; padding: .4rem; border: 1px solid var(--border); border-radius: .35rem; background: var(--background); font-size: .75rem; overflow-wrap: anywhere; }
+.duty-day:only-child { grid-column: 1 / -1; }
+.duty-day time, .duty-day span { color: var(--muted); }
+.duty-day[aria-current] { box-shadow: inset 0 -2px var(--gold); }
+.duty-day[data-duty-state="scheduled"] { border-inline-start: 3px solid var(--gold); }
+.duty-day[data-duty-state="leave"] { border-inline-start: 3px solid var(--success, #36724d); }
+.duty-day[data-duty-state="absence"] { border-inline-start: 3px solid var(--warning, #ad7003); }
+.duty-day[data-duty-state="missing"] { border-style: dashed; }
+@media (max-width: 920px) {
+    .duty-days { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr)); }
+}
+@media (max-width: 520px) {
+    .duty-person-state { margin-inline-start: 0 !important; flex-basis: 100%; }
+    .duty-overview .hr-filters .form-field { flex-basis: 100%; }
+}
+.leave-timeline { display: grid; gap: .5rem; padding-inline-start: 1.35rem; }
+.leave-timeline li { padding: .6rem .8rem; border: 1px solid var(--border); border-radius: .35rem; }
+.leave-timeline li span { margin-inline-start: .65rem; color: var(--muted); }
+.leave-timeline li small { display: block; }
+.leave-timeline [data-progress="current"] { border-inline-start: 3px solid var(--gold); }
+.leave-timeline [data-progress="completed"] { border-inline-start: 3px solid var(--success); }

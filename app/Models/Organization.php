@@ -9,7 +9,7 @@ use PDOStatement;
 final class Organization
 {
     public const PAGE_SIZE = 20;
-    private const USER_COLUMNS = 'u.id, u.staff_id, u.name, u.email, u.department_id, u.is_active, u.must_change_password,
+    private const USER_COLUMNS = 'u.id, u.staff_id, u.name, u.email, u.job_title, u.leave_grade, u.department_id, u.is_active, u.must_change_password,
         r.code AS role_code, r.name AS role_name, d.name AS department, s.name AS supervisor, a.supervisor_id';
     private const USER_SCOPE = ' FROM users u JOIN roles r ON r.id = u.role_id';
     private const USER_JOINS = self::USER_SCOPE . '
@@ -47,7 +47,7 @@ final class Organization
 
     public function directory(string $search, string $status, string $role, int $department, int $page, bool $officers): array
     {
-        $where = " WHERE r.code IN ('staff','supervisor'" . ($officers ? ",'hr_officer'" : '') . ')';
+        $where = " WHERE r.code IN ('staff','supervisor'" . ($officers ? ",'hr_officer','internal_control'" : '') . ')';
         $args = [];
         if ($search !== '') {
             $where .= " AND (u.name LIKE ? ESCAPE '!' OR u.email LIKE ? ESCAPE '!' OR u.staff_id LIKE ? ESCAPE '!')";

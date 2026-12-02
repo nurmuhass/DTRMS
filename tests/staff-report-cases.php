@@ -21,7 +21,7 @@ $history = '/staff/reports';
 $show = '/staff/reports/view';
 
 $dashboard = $portal->request('/staff', 200);
-expect($dashboard->contains('Recent report activity') && $dashboard->contains('Staff-entered attendance'), 'staff dashboard sections');
+expect($dashboard->contains('Recent report activity') && $dashboard->contains('Recorded work times'), 'staff dashboard sections');
 $officerBrowser->request($history, 403);
 $officerBrowser->request($editor, 403, ['csrf' => $officerBrowser->request('/', 200)->csrf()]);
 
@@ -38,18 +38,20 @@ $sendReport = static fn (string $path, int $status, array $fields): TestBrowser 
 $complete = [
     'report_date' => $date, 'arrival_time' => '08:00', 'work_start_time' => '08:30', 'work_end_time' => '16:00',
     'content' => 'Original daily work', 'achievement' => 'Delivered the work', 'challenges' => 'None',
-    'declared' => '1', 'action' => 'submit',
+    'additional_information' => 'Report timing context for testing.', 'declared' => '1', 'action' => 'submit',
 ];
 
 $portal->request($editor, 403, $complete);
 expect($sendReport($editor, 422, array_replace($complete, ['report_date' => $tomorrow]))->contains('authorized date limit'), 'future reports blocked');
 expect($sendReport($editor, 422, array_replace($complete, ['report_date' => '2026-02-30']))->contains('valid reporting date'), 'invalid calendar date rejected');
 expect($sendReport($editor, 422, array_replace($complete, ['declared' => '']))->contains('Confirm the declaration'), 'declaration required for submission');
-expect($sendReport($editor, 422, array_replace($complete, ['work_end_time' => '08:30']))->contains('Time ended must be later'), 'equal work times rejected');
+expect($sendReport($editor, 422, array_replace($complete, ['report_date' => $yesterday, 'work_end_time' => 'bad']))->contains('valid Time ended'), 'malformed end time rejected');
+expect(!$portal->request($editor,200)->contains('name="arrival_time"') && !$form->contains('name="work_start_time"'), 'staff cannot enter arrival or work start values');
 expect($sendReport($editor, 422, $complete)->contains('assign an active supervisor'), 'missing supervisor blocks completed report');
 
+expect(preg_match('/name="entry_key" value="([a-f0-9]{32})"/', $portal->body(), $entryMatch) === 1, 'new report embeds an opaque entry token');
 $draftText = "Unfinished draft <strong>QA text</strong> & O'Brien";
-$sendReport($editor, 303, ['report_date' => $date, 'content' => $draftText, 'action' => 'draft',
+$sendReport($editor, 303, ['report_date' => $date, 'content' => $draftText, 'action' => 'draft', 'entry_key' => $entryMatch[1],
     'department_id' => $otherDeptId, 'staff_id' => $otherId, 'reporter_name' => 'Forged identity']);
 $row = $db->query("SELECT * FROM daily_reports WHERE staff_id = $owner")->fetch();
 $reportId = (int) $row['id'];
@@ -73,10 +75,10 @@ expect($sendReport($editLocation, 422, $complete + ['lock_version' => '1'])->con
 $post($assignment . '?id=' . $owner, 303, ['supervisor_id' => $replacement, 'reason' => 'Portal fixture']);
 $sendReport($editLocation, 303, $complete + ['lock_version' => '2']);
 $submitted = $db->query("SELECT * FROM daily_reports WHERE id = $reportId")->fetch();
-expect($submitted['status'] === 'submitted' && (int) $submitted['working_minutes'] === 450
+expect($submitted['status'] === 'submitted' && $submitted['working_minutes'] !== null && $submitted['work_ended_at'] === $submitted['submitted_at'] && $submitted['entry_opened_at'] === $row['entry_opened_at']
     && $submitted['first_submitted_at'] !== null && $submitted['submitted_at'] === $submitted['first_submitted_at'],
-    'submit records time, duration and pending status');
-expect($portal->request('/staff', 200)->contains('7 h 30 min'), 'staff-entered attendance summarizes the submission');
+    'same-day submission preserves entry time and records duration and end time');
+expect($submitted['entry_opened_at'] !== null && $submitted['arrival_time'] === null, 'server entry stored and forged arrival ignored');
 $portal->request($editLocation, 409);
 $sendReport($editLocation, 409, $complete + ['lock_version' => '3']);
 
@@ -93,7 +95,7 @@ expect($portal->request($editLocation, 200)->contains('HR requests a clearer ach
 $sendReport($editLocation, 422, array_replace($complete, ['report_date' => $yesterday]) + ['lock_version' => '3']);
 $corrections = array_replace($complete, ['content' => 'Corrected daily work', 'work_end_time' => '17:00']);
 $sendReport($editLocation, 303, array_replace($corrections, ['action' => 'draft']) + ['lock_version' => '3']);
-expect($portal->request('/staff', 200)->contains('7 h 30 min'), 'unsubmitted corrections do not change attendance');
+expect($db->query("SELECT entry_opened_at FROM daily_reports WHERE id=$reportId")->fetchColumn() === $row['entry_opened_at'], 'draft changes preserve entry time');
 $sendReport($editLocation, 303, $corrections + ['lock_version' => '4']);
 
 $revised = $db->query("SELECT status, first_submitted_at, submitted_at, reference_number FROM daily_reports WHERE id = $reportId")->fetch();
@@ -102,7 +104,7 @@ expect($revised['status'] === 'submitted' && $revised['first_submitted_at'] === 
     'resubmission preserves first timestamp and report reference');
 $snapshots = $db->query("SELECT content, working_minutes, submitted_at, snapshot FROM report_revisions WHERE report_id = $reportId ORDER BY revision_number")->fetchAll();
 expect(count($snapshots) === 2 && $snapshots[0]['content'] === 'Original daily work' && $snapshots[1]['content'] === 'Corrected daily work'
-    && (int) $snapshots[0]['working_minutes'] === 450 && (int) $snapshots[1]['working_minutes'] === 510
+    && $snapshots[0]['working_minutes'] === $snapshots[1]['working_minutes'] && $snapshots[0]['working_minutes'] !== null
     && json_decode($snapshots[0]['snapshot'], true)['reporter_staff_code'] === 'PORTAL-1', 'structured submission snapshots preserve both versions');
 expect($portal->request($location, 200)->contains('HR requests a clearer achievement') && $portal->contains('Original daily work'), 'prior decisions and submission stay visible');
 $initialReview->execute([$reportId, 2, $replacement, 'supervisor', 'approved', 'Corrected report accepted']);
@@ -114,13 +116,13 @@ expect(!$portal->request($history . '?status=returned&date=' . $date, 200)->cont
 $portal->request($editLocation, 409);
 
 $night = array_replace($complete, ['report_date' => $yesterday, 'arrival_time' => '22:15', 'work_start_time' => '00:30', 'work_end_time' => '05:15']);
-expect($sendReport($editor, 422, $night)->contains('matching department work schedule'), 'overnight shift denied by default');
-$db->exec("INSERT INTO department_overnight_schedules (department_id, earliest_arrival, latest_end) VALUES ($deptId, '18:00', '07:00')");
-expect($sendReport($editor, 422, array_replace($night, ['work_end_time' => '09:00']))->contains('matching department work schedule'), 'overnight window enforced');
+$backdatedForm = $portal->request($editor, 200);
+expect(preg_match('/name="entry_key" value="([a-f0-9]{32})"/', $backdatedForm->body(), $backdateToken) === 1, 'backdated form gets an opening token');
+$night['entry_key'] = $backdateToken[1];
 $sendReport($editor, 303, $night);
-$nightRow = $db->query("SELECT overnight, working_minutes, reference_number FROM daily_reports WHERE staff_id = $owner AND report_date <> '$date'")->fetch();
-expect((bool) $nightRow['overnight'] && (int) $nightRow['working_minutes'] === 285
-    && $nightRow['reference_number'] !== $row['reference_number'], 'overnight shift duration and distinct reference');
+$nightRow = $db->query("SELECT report_date, entry_opened_at, working_minutes, reference_number FROM daily_reports WHERE staff_id = $owner AND report_date <> '$date'")->fetch();
+expect($nightRow['working_minutes'] === null && $nightRow['report_date'] < report_local_date($nightRow['entry_opened_at'])
+    && $nightRow['reference_number'] !== $row['reference_number'], 'backdated report retains actual opening date and distinct reference');
 
 $db->exec("UPDATE users SET future_reports_through = '$tomorrow' WHERE id = $owner");
 $sendReport($editor, 303, ['report_date' => $tomorrow, 'action' => 'draft']);
