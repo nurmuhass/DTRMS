@@ -23,10 +23,12 @@
 <div class="review-layout">
 <section class="card staff-panel">
     <h2><?= $report['supervised_revision'] ? 'Supervisor-approved submission' : 'Submission with a supervisor note' ?></h2>
-    <p class="intro">The entry time records when the report was opened. The system records same-day end times at submission. Staff enter historical end times.</p>
+    <p class="intro">The entry time records when the report was opened. The system records same-day end times at submission. Staff enter both historical work times.</p>
     <?php
     $fields = ($data['revisions'][0]['fields'] ?? ['content' => $report['content']]) + ['report_date' => $report['report_date']];
     $fields['entry_opened_at'] = $report['entry_opened_at'];
+    $fields['created_at'] = $report['created_at'];
+    $fields['submitted_at'] = $data['revisions'][0]['submitted_at'] ?? $report['submitted_at'];
     if (!empty($report['entry_corrected_at'])) {
         $fields['working_minutes'] = $report['working_minutes'];
     }

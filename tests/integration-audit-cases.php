@@ -31,6 +31,12 @@ $auditReportQuery = $db->prepare('SELECT id,lock_version,entry_opened_at FROM da
 $auditReportQuery->execute([$coverageStaff,$auditDays[0]]);
 $auditReport = $auditReportQuery->fetch();
 $auditReportId = (int) $auditReport['id'];
+$assignedTask = '/supervisor/report?id=' . $auditReportId . chr(34) . '>Review report';
+expect(substr_count($anotherReviewer->request('/supervisor',200)->body(),$assignedTask)===1,
+    'Authorized backup sees the report as one pending action');
+expect(substr_count($authorizedReviewer->request('/supervisor',200)->body(),$assignedTask)===1,
+    'Primary supervisor sees the same report once');
+
 expect((int) $auditCompliance()['expected'] === 3 && (int) $auditCompliance()['submitted'] === 1
     && (int) $auditCompliance()['absence_days'] === 0, 'report and exemption never both receive credit for the same date');
 expect(concurrentReview($db,$coverageStaff,$replacement,$auditReport,'supervisor',$otherReviewerId) === ['409','approved'],
@@ -39,6 +45,8 @@ $auditApproval = $db->query("SELECT reviewer_id,stage FROM report_approvals WHER
 expect(count($auditApproval) === 1 && $auditApproval[0]['stage'] === 'supervisor'
     && in_array((int) $auditApproval[0]['reviewer_id'],[$replacement,$otherReviewerId],true), 'race retains actual supervisor identity only');
 $auditHrPath = '/hr/reports/view?id=' . $auditReportId;
+expect($hr->request('/hr-manager',200)->contains($auditHrPath . '"'),'Same-revision supervisor approval puts the report in HR actions');
+expect(!$anotherReviewer->request('/supervisor',200)->contains($assignedTask),'Supervisor dashboard drops the approved report');
 $hr->request($auditHrPath,303,['csrf'=>$hr->request($auditHrPath,200)->csrf(),'decision'=>'approved','lock_version'=>'2']);
 $finalAudit = $db->query("SELECT status,entry_opened_at FROM daily_reports WHERE id=$auditReportId")->fetch();
 expect($finalAudit['status'] === 'hr_approved' && $finalAudit['entry_opened_at'] === $auditReport['entry_opened_at']

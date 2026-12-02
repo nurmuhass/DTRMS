@@ -138,7 +138,7 @@ final class StaffReports
     public function writeReport(int $staff, ?array $existing, array $record, ?string $submittedAt): int
     {
         $columns = [
-            'department_id', 'report_date', 'content', 'work_end_time', 'additional_information', 'work_ended_at', 'submission_timing',
+            'department_id', 'report_date', 'content', 'work_start_time', 'work_end_time', 'additional_information', 'work_ended_at', 'submission_timing',
             'achievement', 'challenges', 'declared', 'overnight', 'working_minutes',
             'reporter_name', 'reporter_staff_code', 'department_name_snapshot',
         ];
@@ -171,7 +171,7 @@ final class StaffReports
     public function snapshot(int $report, int $revision, int $staff, array $record, ?string $submittedAt): void
     {
         $snapshot = array_intersect_key($record, array_flip([
-            'department_id', 'report_date', 'content', 'work_end_time', 'additional_information', 'work_ended_at', 'submission_timing', 'entry_opened_at',
+            'department_id', 'report_date', 'content', 'work_start_time', 'work_end_time', 'additional_information', 'work_ended_at', 'submission_timing', 'entry_opened_at',
             'achievement', 'challenges', 'declared', 'overnight', 'working_minutes',
             'reporter_name', 'reporter_staff_code', 'department_name_snapshot',
         ]));

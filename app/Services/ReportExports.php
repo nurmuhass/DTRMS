@@ -17,6 +17,7 @@ final class ReportExports
     public static function individualFields(array $report, array $fields): array
     {
         $minutes = !empty($report['entry_corrected_at']) ? $report['working_minutes'] : ($fields['working_minutes'] ?? null);
+        $manual = ($fields['submission_timing'] ?? '')==='backdated' && empty($fields['work_ended_at']);
         return [
             ['Report reference', report_reference($report)],
             ['Staff name', $fields['reporter_name'] ?? $report['staff_name']],
@@ -24,10 +25,11 @@ final class ReportExports
             ['Department', $fields['department_name_snapshot'] ?? $report['department_name']],
             ['Reporting date', $report['report_date']],
             ['Status', \Dtrms\Models\StaffReports::STATUSES[$report['status']]],
-            ['Time started work (system-recorded entry)', report_timestamp($report['entry_corrected_at'] ?? $report['entry_opened_at'] ?? null)],
+            [$manual?'Historical Time Started Work (staff-entered)':'Time started work (system-recorded entry)',
+                $manual ? report_clock($fields['work_start_time'] ?? null) : report_timestamp($report['entry_corrected_at'] ?? $report['entry_opened_at'] ?? null)],
             ['Original system-recorded entry', report_timestamp($report['entry_opened_at'] ?? null)],
             ['Submission timing', report_timing_label($fields + $report)],
-            [empty($fields['work_ended_at']) ? 'Time ended' : 'Time ended (system-recorded)', report_clock($fields['work_end_time'] ?? null)],
+            [$manual?'Historical Time Ended (staff-entered)':(empty($fields['work_ended_at']) ? 'Time ended' : 'Time ended (system-recorded)'), report_clock($fields['work_end_time'] ?? null)],
             ['Recorded work duration', $minutes === null ? 'Unavailable' : recorded_work_duration((int) $minutes)],
             ['Shift', !empty($fields['overnight']) ? 'Overnight' : '—'],
             ['First submitted', report_timestamp($report['first_submitted_at'])],

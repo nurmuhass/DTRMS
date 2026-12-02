@@ -5,6 +5,7 @@ namespace Dtrms\Controllers;
 
 use DomainException;
 use Dtrms\Core\View;
+use Dtrms\Models\PendingActions;
 use Dtrms\Middleware\Access;
 use Dtrms\Models\Organization;
 use Dtrms\Models\DepartmentSupervisors;
@@ -15,6 +16,7 @@ use Dtrms\Services\StaffWorkbook;
 final class HrController
 {
     public function __construct(
+        private PendingActions $pendingActions,
         private Organization $org,
         private HrManagement $hr,
         private BrowserSession $browser,
@@ -27,6 +29,7 @@ final class HrController
     public function dashboard(array $actor): string
     {
         return $this->view($actor, 'dashboard', 'HR dashboard', [
+            'pendingActions' => $this->pendingActions->forDashboard($actor, 'hr'),
             'metrics' => $this->org->metrics(),
             'dutySchedule' => $this->dutySchedule->forDashboard($actor, '/hr-manager'),
         ]);
@@ -133,11 +136,40 @@ final class HrController
         if (array_key_exists('id', $_GET) && !$user) {
             return $this->missing();
         }
+        $date = $values['position_effective_from'] ?? date('Y-m-d');
+        if (!is_string($date) || !\Dtrms\Services\DailyReporting::validDate($date)) {
+            $date = date('Y-m-d');
+        }
         return $this->view($actor, 'user', $user ? 'Edit account' : 'Create account', [
             'user' => $user, 'values' => $values ?? $user ?? [], 'roles' => $this->roles($actor),
+            'positionOptions' => $user ? [] : $this->managedPositionOptions($date),
             'managedPosition' => $user ? $this->positions->forEmployee((int)$user['id'],date('Y-m-d')) : null,
             'departmentOptions' => $this->org->departmentOptions(), 'error' => $error,
         ]);
+    }
+
+    public function positionOptions(array $actor): string
+    {
+        $date = $_GET['effective_from'] ?? null;
+        if (!is_string($date) || !\Dtrms\Services\DailyReporting::validDate($date) || $date<date('Y-m-d')) {
+            return \Dtrms\Core\HttpError::response(422,'invalid_position_date','Choose an effective date today or later.');
+        }
+        header('Content-Type: application/json; charset=UTF-8');
+        return json_encode($this->managedPositionOptions($date),JSON_THROW_ON_ERROR);
+    }
+
+    private function managedPositionOptions(string $date): array
+    {
+        $options = [];
+        foreach ($this->positions->positions($date) as $position) {
+            if (!$position['is_active']) {
+                continue;
+            }
+            $options[] = ['id'=>(int)$position['position_id'],'label'=>$position['name'] . ' · '
+                . \Dtrms\Services\EmployeeLeaveCalendar::GRADES[$position['grade']] . ' · ' . $position['annual_days']
+                . ' days · ' . ngn_amount($position['allowance_amount']) . ' · policy effective ' . $position['effective_from']];
+        }
+        return $options;
     }
 
     public function saveUser(array $actor): string
@@ -151,6 +183,11 @@ final class HrController
             'email' => self::text($_POST, 'email'), 'role' => self::text($_POST, 'role'),
             'department_id' => self::id($_POST, 'department_id'),
         ];
+        foreach (['position_id','position_effective_from'] as $key) {
+            if (array_key_exists($key,$_POST)) {
+                $input[$key] = $_POST[$key];
+            }
+        }
         if (array_key_exists('leave_grade', $_POST)) {
             $input['leave_grade'] = $_POST['leave_grade'];
         }

@@ -154,6 +154,11 @@ final class EmployeeLeaveCalendar
 
     public function openYear(int $employee,string $grade,int $year,?int $observedYear=null): void
     {
+        $role = $this->db->prepare('SELECT r.code FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?');
+        $role->execute([$employee]);
+        if (EmployeeLeave::office(['role_code'=>$role->fetchColumn()])) {
+            return;
+        }
         $finalize = $year<=($observedYear ?? (int)date('Y'));
         $lookup = $this->db->prepare('SELECT finalized_at FROM employee_leave_years WHERE user_id=? AND leave_year=?');
         $lookup->execute([$employee,$year]);
@@ -193,9 +198,10 @@ final class EmployeeLeaveCalendar
             UNION SELECT l.user_id,y.leave_year FROM employee_leave_year_days y JOIN employee_leave_requests l ON l.id=y.request_id
             UNION SELECT user_id,YEAR(start_date) FROM staff_leaves
             UNION SELECT user_id,YEAR(end_date) FROM staff_leaves
-        ) years JOIN users u ON u.id=years.user_id
+        ) years JOIN users u ON u.id=years.user_id JOIN roles r ON r.id=u.role_id
         LEFT JOIN employee_leave_years existing ON existing.user_id=years.user_id AND existing.leave_year=years.leave_year
-        WHERE existing.user_id IS NULL OR (years.leave_year<=? AND existing.finalized_at IS NULL)
+        WHERE r.code NOT IN ('hr_manager','hr_officer','internal_control')
+            AND (existing.user_id IS NULL OR (years.leave_year<=? AND existing.finalized_at IS NULL))
         ORDER BY (years.leave_year=?) DESC,u.id,years.leave_year");
         $query->execute([$year,$year,$year]);
         $rows = $query->fetchAll();

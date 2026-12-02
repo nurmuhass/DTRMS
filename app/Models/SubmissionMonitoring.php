@@ -142,7 +142,7 @@ final class SubmissionMonitoring
         $args = [json_encode($calendar, JSON_THROW_ON_ERROR), $cutoff->format('Y-m-d'), $now->format('Y-m-d'),
             $baseline['effective_from'], json_encode($baseline['working_days'], JSON_THROW_ON_ERROR), json_encode($default, JSON_THROW_ON_ERROR),
             (new WeeklySchedules($this->db))->start() ?: '9999-12-31'];
-        $where = "role.code = 'staff'";
+        $where = !empty($filters['includeSupervisors']) ? "role.code IN ('staff','supervisor')" : "role.code = 'staff'";
         if (!empty($filters['ids'])) {
             $where .= ' AND u.id IN (' . implode(',', array_fill(0,count($filters['ids']),'?')) . ')';
             array_push($args,...$filters['ids']);
@@ -237,9 +237,9 @@ final class SubmissionMonitoring
     }
 
     public function dutySchedule(?int $supervisor, int $department, int $staff, DateTimeImmutable $from,
-        DateTimeImmutable $to, DateTimeImmutable $now): array
+        DateTimeImmutable $to, DateTimeImmutable $now, bool $includeSupervisors = false): array
     {
-        [$sql, $args] = $this->cte(compact('supervisor', 'department', 'staff'), $from, $to, $now);
+        [$sql, $args] = $this->cte(compact('supervisor', 'department', 'staff','includeSupervisors'), $from, $to, $now);
         return $this->query($sql . " SELECT f.user_id,r.name,r.staff_id,r.department,r.is_active,COALESCE((SELECT pv.name FROM employee_position_assignments pa
                 JOIN employee_position_versions pv ON pv.position_id=pa.position_id AND pv.effective_from<=settings.today
                 WHERE pa.user_id=r.id AND pa.effective_from<=settings.today
@@ -247,6 +247,8 @@ final class SubmissionMonitoring
             f.employed * f.scheduled * (1-f.holiday) AS scheduled,f.on_leave,f.approved_absence,f.actual,
             CASE WHEN NOT f.flexible THEN 'legacy' WHEN f.schedule_state IS NULL THEN 'missing' ELSE 'submitted' END AS schedule_status,
             f.schedule_state, s.status AS saved_status,
+            EXISTS (SELECT 1 FROM daily_reports dr WHERE dr.staff_id=f.user_id AND dr.report_date=f.work_date
+                AND dr.arrival_time IS NOT NULL AND dr.work_start_time IS NOT NULL) AS recorded_times,
             EXISTS (SELECT 1 FROM staff_leaves l WHERE l.user_id=r.id AND l.status='approved'
                 AND settings.today BETWEEN l.start_date AND l.end_date) AS leave_today
             FROM facts f JOIN roster r ON r.id=f.user_id JOIN users u ON u.id=r.id CROSS JOIN settings

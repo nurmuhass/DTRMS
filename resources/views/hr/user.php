@@ -25,6 +25,21 @@
                 <p><?= e($data['managedPosition']['name']) ?></p>
                 <a href="/hr-manager/positions/assign?id=<?= $id ?>">View category, allowance and history</a>
             </div>
+        <?php elseif (!$user): ?>
+        <div class="form-field">
+            <label for="account-position">Managed position</label>
+            <select id="account-position" name="position_id">
+                <option value="">Leave pending classification</option>
+                <?php foreach ($data['positionOptions'] as $position): ?>
+                    <option value="<?= (int)$position['id'] ?>"<?= (int)($values['position_id'] ?? 0)===(int)$position['id']?' selected':'' ?>>
+                        <?= e($position['label']) ?>
+                    </option>
+                <?php endforeach; ?>
+            </select>
+            <label for="account-position-date">Assignment effective date</label>
+            <input id="account-position-date" name="position_effective_from" type="date" min="<?= e(date('Y-m-d')) ?>" value="<?= e($values['position_effective_from'] ?? date('Y-m-d')) ?>">
+            <small id="account-position-status" role="status"></small>
+        </div>
         <?php else: ?>
         <div class="form-field">
             <label for="leave-grade">Leave entitlement category</label>

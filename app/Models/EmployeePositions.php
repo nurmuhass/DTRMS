@@ -246,7 +246,7 @@ final class EmployeePositions
         self::authorize($actor);
         $date = self::effectiveDate($input['effective_from'] ?? null);
         $reason = EmployeeLeave::text($input['reason'] ?? null,500,'assignment reason');
-        Database::transaction($this->db,function () use ($actor,$employee,$position,$date,$reason): void {
+        $assign = function () use ($actor,$employee,$position,$date,$reason): void {
             $this->query('SELECT id FROM users WHERE id=? FOR UPDATE',[$employee])->fetchColumn();
             if (!$this->employee($employee,$actor)) {
                 throw new DomainException('Employee unavailable.',404);
@@ -268,7 +268,12 @@ final class EmployeePositions
             ]);
             $this->recordVerification($actor,$employee,$date,$terms + ['assigned_from'=>$date],$terms['grade'],
                 (int)$terms['annual_days'],$terms['allowance_amount'],$reason);
-        });
+        };
+        if ($this->db->inTransaction()) {
+            $assign();
+        } else {
+            Database::transaction($this->db,$assign);
+        }
     }
 
     public static function effectiveDate(mixed $input): string

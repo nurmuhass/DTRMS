@@ -8,8 +8,6 @@ $latest = [];
 foreach ($history as $event) {
     if ($event['action']==='restarted') {
         $latest = [];
-    } elseif ($event['action']==='rerouted') {
-        $latest = array_intersect_key($latest,['submission'=>true]);
     }
     $latest[$event['stage']] = $event;
 }
@@ -18,23 +16,23 @@ $actionPath = '/leave/view?id=' . (int)$request['id'];
 ?>
 <?php if ($data['error']): ?><p class="alert" role="alert"><?= e($data['error']) ?></p><?php endif; ?>
 <div class="report-heading"><div><h1><?= e($data['title']) ?></h1><p class="intro"><?= e(EmployeeLeave::STAGES[$stage]) ?></p></div>
-    <div class="report-actions"><a href="/leave">My leave</a><a href="/leave/review">Review queue</a>
+    <div class="report-actions"><?php if (!EmployeeLeave::office($data['principal'])): ?><a href="/leave">My leave</a><?php endif; ?><a href="/leave/review">Review queue</a>
     <?php if ($data['own'] && $stage==='returned'): ?><a class="button" href="/leave/apply?id=<?= (int)$request['id'] ?>">Correct and resubmit</a><?php endif; ?></div>
 </div>
 <section class="card staff-panel">
     <h2>Application details</h2>
     <dl class="report-facts">
-        <?php foreach (['Employee'=>$request['employee_name'],'Position'=>$request['employee_position'],'Department'=>$request['department'],
-            'Supervisor'=>$request['supervisor_name'],'Application time'=>report_timestamp($request['created_at']),'Leave type'=>$request['label'],
+        <?php foreach (['Employee'=>$request['employee_name'],'Staff ID'=>$request['staff_id'],'Position'=>$request['employee_position'],'Department'=>$request['department'],
+            'Direct supervisor'=>$request['supervisor_name'],'Primary supervisor'=>$request['primary_supervisor'],'Backup supervisor'=>$request['backup_supervisors'],'Application time'=>report_timestamp($request['created_at']),'Leave type'=>$request['label'],
             'Start date'=>$request['start_date'],'End date'=>$request['end_date'],'Requested working days'=>(string)$request['working_days'],
             'Calendar days'=>(string)((new DateTimeImmutable($request['start_date']))->diff(new DateTimeImmutable($request['end_date']))->days+1),
             'Location'=>$request['location'],'Contact'=>$request['contact']] as $label=>$fact): ?>
             <div><dt><?= e($label) ?></dt><dd><?= e($fact ?? 'Unassigned') ?></dd></div>
         <?php endforeach; ?>
     </dl>
-    <h3>Reason</h3><p class="report-text"><?= e($request['reason']) ?></p>
+    <?php if ($request['reason']!==''): ?><h3>Reason</h3><p class="report-text"><?= e($request['reason']) ?></p><?php endif; ?>
     <?php if ($request['additional']): ?><h3>Additional information</h3><p class="report-text"><?= e($request['additional']) ?></p><?php endif; ?>
-    <?php if ($request['attachment_path']): ?><p><a href="/leave/document?id=<?= (int)$request['id'] ?>">Download supporting document</a></p><?php endif; ?>
+    <?php if ($request['attachment_path'] && $data['mayDownload']): ?><p><a href="/leave/document?id=<?= (int)$request['id'] ?>">Download supporting document</a></p><?php endif; ?>
 </section>
 <?php if ($data['reportConflicts']): ?>
 <section class="card staff-panel"><h2>Reports on approved leave dates</h2><ul>
@@ -121,6 +119,17 @@ $actionPath = '/leave/view?id=' . (int)$request['id'];
     <?php endif; ?>
 </section>
 <?php endif; ?>
+<?php if ($data['balanceSummary']): require $directory . '/employee-leave/annual-summary.php'; endif; ?>
+<?php if ($data['duty']): ?>
+<section class="card staff-panel">
+    <h2>Schedule and duty during requested leave</h2>
+    <p>Duty shown from a submitted daily report reflects staff-recorded activity.</p>
+    <div class="table-scroll" tabindex="0"><table class="hr-table">
+        <thead><tr><th>Date</th><th>Schedule</th><th>Expected duty</th><th>Recorded duty</th><th>Leave</th></tr></thead>
+        <tbody><?php foreach ($data['duty'] as $day): ?><tr><?php foreach ($day as $value): ?><td><?= e($value) ?></td><?php endforeach; ?></tr><?php endforeach; ?></tbody>
+    </table></div>
+</section>
+<?php endif; ?>
 <?php
 $mayCancel = ($data['own'] && !in_array($stage,['processed','rejected','cancelled'],true))
     || (!$data['own'] && $stage==='processed' && $request['payment_status']!=='paid' && Access::permits($data['principal'],EmployeeLeave::HR));
@@ -146,7 +155,7 @@ $mayReroute = !$data['own'] && Access::permits($data['principal'],'hr_manage_org
                 <?php if ($stage!=='control'): ?><button class="button button-secondary" name="decision" value="reject" data-confirm="Reject this leave request?">Reject</button><?php endif; ?>
             <?php endif; ?>
             <?php if ($mayReroute): ?><button class="button button-secondary" name="decision" value="reroute"
-                data-confirm="Restart approvals with the current reporting hierarchy?">Restart with current routing</button><?php endif; ?>
+                data-confirm="Correct the pending routing and keep completed decisions?">Correct pending routing</button><?php endif; ?>
             <?php if ($mayCancel): ?><button class="button button-secondary" name="decision" value="cancel" data-confirm="Cancel this leave application?">Cancel application</button><?php endif; ?>
         </div>
     </form>

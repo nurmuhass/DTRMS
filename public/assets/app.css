@@ -392,3 +392,6 @@ dialog .hr-actions { justify-content: end; }
 .leave-timeline li small { display: block; }
 .leave-timeline [data-progress="current"] { border-inline-start: 3px solid var(--gold); }
 .leave-timeline [data-progress="completed"] { border-inline-start: 3px solid var(--success); }
+
+.control-pending { border-inline-start: .3rem solid var(--gold); }
+.control-pending strong { font-size: 1.2rem; }

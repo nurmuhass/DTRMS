@@ -47,10 +47,11 @@
         </fieldset>
         <div class="report-actions">
             <?php foreach (['consumes_balance'=>'Deduct from entitlement','document_required'=>'Supporting document required',
-                'internal_review'=>'Internal Control review required','allowance'=>'Track annual leave allowance'] as $key=>$label): ?>
+                'allowance'=>'Track annual leave allowance'] as $key=>$label): ?>
                 <?php if ($key!=='allowance' || $code==='annual'): ?><label><input type="checkbox" name="<?= e($key) ?>" value="1"<?= $policy[$key]?' checked':'' ?>> <?= e($label) ?></label><?php endif; ?>
             <?php endforeach; ?>
         </div>
+        <p><?= $code==='annual'?'Annual leave requires Internal Control review before HR final processing.':'HR approval completes this leave type.' ?></p>
         <div class="report-actions"><button class="button">Save <?= e($policy['label']) ?> policy</button></div>
     </form>
 </section>

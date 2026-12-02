@@ -22,6 +22,8 @@ expect($authorizedReviewer->request('/supervisor/staff?name=Portal', 200)->conta
 expect($authorizedReviewer->request($queue . '?name=Portal&date=' . $yesterday, 200)->contains($nightReference), 'pending queue searchable by staff and date');
 expect(!$anotherReviewer->request($queue . '?status=all', 200)->contains($nightReference), 'unassigned report excluded from queue');
 $anotherReviewer->request($reviewPath, 404);
+expect(!$anotherReviewer->request('/supervisor',200)->contains($reviewPath . chr(34) . '>Review report'),
+    'Unassigned report is absent from dashboard actions');
 $portal->request($reviewPath, 403);
 $db->exec("UPDATE departments SET hod_id = $otherId WHERE id = $deptId");
 $otherPortal->request($reviewPath, 403);

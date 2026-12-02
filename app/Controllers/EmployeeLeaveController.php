@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace Dtrms\Controllers;
 
 use DomainException;
+use DateTimeImmutable;
+use Dtrms\Models\SubmissionMonitoring;
 use Dtrms\Core\HttpError;
 use Dtrms\Core\View;
 use Dtrms\Middleware\Access;
@@ -16,12 +18,15 @@ use Dtrms\Services\ReportExports;
 
 final class EmployeeLeaveController
 {
-    public function __construct(private EmployeeLeave $leave,private LeaveAttachments $files,private BrowserSession $browser)
+    public function __construct(private EmployeeLeave $leave,private LeaveAttachments $files,private BrowserSession $browser,private SubmissionMonitoring $monitor)
     {
     }
 
     public function index(array $actor): string
     {
+        if (EmployeeLeave::office($actor)) {
+            return Access::redirect('/leave/review');
+        }
         $id = (int)$actor['id'];
         $person = $this->leave->profile($id);
         $year = self::number($_GET['year'] ?? date('Y'),9999);
@@ -46,6 +51,9 @@ final class EmployeeLeaveController
 
     public function form(array $actor, array $input = [], ?string $error = null): string
     {
+        if (EmployeeLeave::office($actor)) {
+            return $this->error(403,'Office accounts cannot apply for personal leave.');
+        }
         $id = self::number($_GET['id'] ?? 0);
         if (isset($_GET['id']) && !$id) {
             return $this->error(404,'Returned leave request unavailable.');
@@ -63,6 +71,9 @@ final class EmployeeLeaveController
 
     public function save(array $actor): string
     {
+        if (EmployeeLeave::office($actor)) {
+            return $this->error(403,'Office accounts cannot apply for personal leave.');
+        }
         $id = self::number($_GET['id'] ?? 0);
         if (isset($_GET['id']) && !$id) {
             return $this->error(404,'Returned leave request unavailable.');
@@ -78,6 +89,9 @@ final class EmployeeLeaveController
 
     public function preview(array $actor): string
     {
+        if (EmployeeLeave::office($actor)) {
+            return $this->error(403,'Office accounts cannot apply for personal leave.');
+        }
         header('Content-Type: application/json; charset=UTF-8');
         try {
             $type = EmployeeLeave::text($_GET['type'] ?? null,32,'leave type');
@@ -97,8 +111,18 @@ final class EmployeeLeaveController
         if (!$request) {
             return $this->error(404,'Leave request unavailable.');
         }
+        $canSeeBalance = Access::permits($actor,EmployeeLeave::HR) || Access::permits($actor,EmployeeLeave::CONTROL);
+        $balanceYears = [];
+        if ($canSeeBalance) {
+            $first = (int)substr($request['start_date'],0,4);
+            $last = (int)substr($request['end_date'],0,4);
+            $year = self::number($_GET['year'] ?? $first,9999);
+            $balanceYears = $this->leave->annualSummary((int)$request['user_id'],max($first,min($last,$year)),$request['start_date']);
+        }
+        $duty = $actor['role_code']==='supervisor' || $canSeeBalance || (int)$actor['id']===(int)$request['hod_id']
+            ? $this->dutyDays($request) : [];
         return $this->render($actor,'detail','Leave application #' . $request['id'],[
-            'request'=>$request,'history'=>$this->leave->history((int)$request['id']),'mayAct'=>$this->leave->mayAct($actor,$request),
+            'request'=>$request,'mayDownload'=>$this->leave->mayDownload($actor,$request),'balanceSummary'=>$balanceYears,'duty'=>$duty,'history'=>$this->leave->history((int)$request['id']),'mayAct'=>$this->leave->mayAct($actor,$request),
             'allowanceCorrections'=>(int)$request['finance_request']===(int)$request['id'] &&
                 ((int)$actor['id']===(int)$request['user_id'] || Access::permits($actor,EmployeeLeave::HR) || Access::permits($actor,EmployeeLeave::PAYMENT))
                 ? $this->leave->query('SELECT c.*,u.name AS recorder FROM employee_annual_allowance_corrections c
@@ -107,9 +131,35 @@ final class EmployeeLeaveController
             'reportConflicts'=>Access::permits($actor,EmployeeLeave::HR) && $request['approved_leave_id'] ?
                 $this->leave->query('SELECT r.reference_number,r.report_date,c.flagged_at FROM employee_leave_report_conflicts c
                     JOIN daily_reports r ON r.id=c.report_id WHERE c.leave_id=? ORDER BY r.report_date',[$request['approved_leave_id']])->fetchAll() : [],
-            'own'=>(int)$actor['id']===(int)$request['user_id'],'error'=>$error,
+            'own'=>!EmployeeLeave::office($actor) && (int)$actor['id']===(int)$request['user_id'],'error'=>$error,
             'stages'=>json_decode($request['stages'],true,16,JSON_THROW_ON_ERROR),
         ]);
+    }
+
+    private function dutyDays(array $request): array
+    {
+        $from = new DateTimeImmutable($request['start_date']);
+        $to = new DateTimeImmutable($request['end_date']);
+        $now = new DateTimeImmutable();
+        $facts = array_column($this->monitor->dutySchedule(null,0,(int)$request['user_id'],$from,$to,$now,true),null,'work_date');
+        $days = [];
+        for ($date=$from;$date<=$to;$date=$date->modify('+1 day')) {
+            $key = $date->format('Y-m-d');
+            $row = $facts[$key] ?? null;
+            $schedule = !$row ? 'Schedule unavailable' : ($row['schedule_status']==='missing'?'Schedule Not Submitted':
+                ($row['scheduled']?'Scheduled':'Not Scheduled'));
+            $expected = $schedule==='Scheduled' && !$row['on_leave'] && !$row['approved_absence'];
+            $duty = match (true) {
+                $key>$now->format('Y-m-d')=>'Attendance unavailable',
+                !empty($row['actual']) && !empty($row['recorded_times'])=>'On Duty (reported)',
+                !empty($row['approved_absence'])=>'Not on Duty (approved absence)',
+                default=>'Attendance unavailable',
+            };
+            $leave = !empty($row['on_leave']) || $request['stage']==='processed' ? 'On Approved Leave'
+                : (in_array($request['stage'],['supervisor','hod','hr','control','final','returned'],true)?'Pending Leave':'');
+            $days[] = [$key,$schedule,$expected?'Expected on duty':($row && $schedule!=='Schedule Not Submitted'?'Not expected on duty':'Expectation unavailable'),$duty,$leave];
+        }
+        return $days;
     }
 
     public function decide(array $actor): string
@@ -130,7 +180,7 @@ final class EmployeeLeaveController
     public function download(array $actor): string
     {
         $request = $this->visible($actor);
-        $document = !empty($request['attachment_path']) ? $this->files->download($request['attachment_path']) : null;
+        $document = !empty($request['attachment_path']) && $this->leave->mayDownload($actor,$request) ? $this->files->download($request['attachment_path']) : null;
         if (!$document) {
             return $this->error(404,'Document unavailable.');
         }
@@ -147,12 +197,12 @@ final class EmployeeLeaveController
             return $this->error($error->getCode() ?: 422,$error->getMessage());
         }
         $registerYear = $filters['year'] ? ' AND finance.leave_year=' . (int)$filters['year'] : '';
-        $from = " FROM employee_leave_requests l JOIN employee_leave_policies p ON p.code=l.type_code JOIN departments d ON d.id=l.department_id
+        $from = " FROM employee_leave_requests l JOIN employee_leave_policies p ON p.code=l.type_code JOIN departments d ON d.id=l.department_id JOIN users employee ON employee.id=l.user_id
             LEFT JOIN employee_annual_allowances finance ON l.type_code='annual' AND l.allowance AND l.stage='processed'
                 AND finance.user_id=l.user_id AND finance.leave_year=COALESCE(l.allowance_year,YEAR(l.start_date))"
             . $registerYear . ' WHERE ' . $where;
         $page = self::page();
-        $fields = "l.id,l.employee_name,l.employee_position,d.name AS department,COALESCE(l.type_label,p.label) AS label,
+        $fields = "l.id,l.employee_name,employee.staff_id,l.employee_position,d.name AS department,COALESCE(l.type_label,p.label) AS label,
             l.start_date,l.end_date,l.working_days,l.stage,
             CASE WHEN finance.request_id=l.id THEN finance.status WHEN finance.request_id IS NOT NULL THEN 'covered' END AS payment_status,
             IF(finance.request_id=l.id,finance.amount,NULL) AS allowance_amount";
@@ -170,17 +220,45 @@ final class EmployeeLeaveController
         }
         $counts = $this->leave->query('SELECT l.stage,COUNT(*) AS total' . $from . ' GROUP BY l.stage',$args)->fetchAll();
         $rows = $this->leave->query("SELECT $fields" . $from . ' ORDER BY l.id DESC LIMIT 25 OFFSET ' . (($page-1)*25),$args)->fetchAll();
-        $departmentOptions = $hr ? $this->leave->query('SELECT id,name FROM departments ORDER BY name',[])->fetchAll() : [];
-        $staff = $hr && $filters['employee'] ? $this->leave->profile($filters['employee']) : [];
+        $control = Access::permits($actor,EmployeeLeave::CONTROL);
+        $activity = $control && (($_GET['control_activity'] ?? '')==='all' || $filters['status']==='rejected' || ($filters['type']!=='' && $filters['type']!=='annual'));
+        $pendingControl = $control ? (int)$this->leave->query("SELECT COUNT(*) FROM employee_leave_requests
+            WHERE type_code='annual' AND stage='control'",[])->fetchColumn() : 0;
+        $controlSections = $control && !$activity ? $this->controlSections($fields,$from,$args,$page) : [];
+        $canSeeBalances = $hr || $control;
+        $departmentOptions = $this->leave->query('SELECT id,name FROM departments ORDER BY name',[])->fetchAll();
+        $staff = $canSeeBalances && $filters['employee'] ? $this->leave->profile($filters['employee']) : [];
         $year = $filters['year'] ?: (int)date('Y');
         return $this->render($actor,'review',Access::permits($actor,EmployeeLeave::CONTROL) ? 'Internal Control leave dashboard' : 'Leave review and processing',[
-            'requests'=>$rows,'counts'=>$counts,'filters'=>$filters,'departments'=>$departmentOptions,'page'=>$page,'hr'=>$hr,
+            'requests'=>$rows,'control'=>$control,'activity'=>$activity,'pendingControl'=>$pendingControl,'controlSections'=>$controlSections,'counts'=>$counts,'filters'=>$filters,'departments'=>$departmentOptions,'page'=>$page,'hr'=>$hr,'canSeeBalances'=>$canSeeBalances,
             'policies'=>$this->leave->policies(),'employee'=>$staff,
-            'employees'=>$hr ? $this->leave->query('SELECT id,name,staff_id FROM users ORDER BY name,id',[])->fetchAll() : [],'year'=>$year,'balances'=>$staff ? $this->leave->balances($staff,$year) : [],
+            'employees'=>$canSeeBalances ? $this->leave->query('SELECT id,name,staff_id FROM users ORDER BY name,id',[])->fetchAll() : [],'year'=>$year,'balances'=>$staff ? $this->leave->balances($staff,$year) : [],
             'onLeave'=>$hr ? (int)$this->leave->query("SELECT COUNT(DISTINCT user_id) FROM staff_leaves
                 WHERE status='approved' AND ? BETWEEN start_date AND end_date",[date('Y-m-d')])->fetchColumn() : null,
             'outstanding'=>$hr ? (int)$this->leave->query("SELECT COUNT(*) FROM employee_annual_allowances WHERE status='outstanding' AND leave_year=?",[$year])->fetchColumn() : null,
         ]);
+    }
+
+    private function controlSections(string $fields,string $from,array $args,int $page): array
+    {
+        $lastReview = "(SELECT h.action FROM employee_leave_history h WHERE h.request_id=l.id AND h.stage='control'
+            AND h.action IN ('approve','return','reject') ORDER BY h.id DESC LIMIT 1)";
+        $entered = "(SELECT h.acted_at FROM employee_leave_history h WHERE h.request_id=l.id AND h.stage='hr'
+            AND h.action='approve' ORDER BY h.id DESC LIMIT 1)";
+        $conditions = [
+            'Pending Internal Control Review'=>"l.stage='control'",
+            'Completed Internal Control Reviews'=>"l.stage<>'control' AND $lastReview='approve'",
+            'Returned to HR for clarification'=>"l.stage<>'control' AND $lastReview='return'",
+        ];
+        $sections = [];
+        foreach ($conditions as $label=>$condition) {
+            $source = $from . " AND l.type_code='annual' AND ($condition)";
+            $matches = $this->leave->query("SELECT $fields,$entered AS entered_control" . $source
+                . ' ORDER BY entered_control DESC,l.id DESC LIMIT 26 OFFSET ' . (($page-1)*25),$args)->fetchAll();
+            $sections[$label] = ['rows'=>array_slice($matches,0,25),'next'=>count($matches)>25,
+                'count'=>(int)$this->leave->query('SELECT COUNT(*)' . $source,$args)->fetchColumn()];
+        }
+        return $sections;
     }
 
     private function reviewScope(array $actor): array
@@ -189,10 +267,14 @@ final class EmployeeLeaveController
         $hr = Access::permits($actor,EmployeeLeave::HR);
         $control = Access::permits($actor,EmployeeLeave::CONTROL);
         $payment = Access::permits($actor,EmployeeLeave::PAYMENT);
-        $scope = $hr ? '1=1' : "(l.user_id<>? AND ((l.stage='supervisor' AND l.supervisor_id=?) OR (l.stage='hod' AND l.hod_id=?)"
-            . ($control ? " OR l.stage='control'" : '') . ($payment ? " OR (l.stage='processed' AND l.allowance)" : '') . '))';
-        $args = $hr ? [] : [$id,$id,$id];
+        $all = $hr || $control;
+        $scope = $all ? '1=1' : "(l.user_id<>? AND (l.supervisor_id=? OR l.hod_id=? OR
+            EXISTS (SELECT 1 FROM effective_staff_supervisors es WHERE es.staff_id=l.user_id
+                AND es.supervisor_id=? AND employee.department_id=l.department_id)"
+                . ($payment ? " OR (l.stage='processed' AND l.allowance)" : '') . '))';
+        $args = $all ? [] : [$id,$id,$id,$id];
         $filters = [
+            'q'=>EmployeeLeave::text($_GET['q'] ?? '',150,'employee search',false),
             'department'=>self::number($_GET['department'] ?? 0),'employee'=>self::number($_GET['employee'] ?? 0),
             'year'=>self::number($_GET['year'] ?? 0,9999),
             'position'=>EmployeeLeave::text($_GET['position'] ?? '',120,'position',false),
@@ -208,6 +290,10 @@ final class EmployeeLeaveController
                 $scope .= " AND l.$column=?";
                 $args[] = $filters[$key];
             }
+        }
+        if ($filters['q']!=='') {
+            $scope .= ' AND (INSTR(l.employee_name,?)>0 OR INSTR(employee.staff_id,?)>0)';
+            array_push($args,$filters['q'],$filters['q']);
         }
         if ($filters['payment']!=='') {
             if ((!$hr && !$payment) || !in_array($filters['payment'],['paid','outstanding'],true)) {
@@ -284,7 +370,7 @@ final class EmployeeLeaveController
 
     public function balanceRegister(array $actor): string
     {
-        if (!Access::permits($actor,EmployeeLeave::HR)) {
+        if (!Access::permits($actor,EmployeeLeave::HR) && !Access::permits($actor,EmployeeLeave::CONTROL)) {
             return $this->error(403,'Leave balances are unavailable to your account.');
         }
         $year = self::number($_GET['year'] ?? date('Y'),9999);
@@ -294,7 +380,8 @@ final class EmployeeLeaveController
         $department = self::number($_GET['department'] ?? 0);
         $page = self::page();
         $people = $this->leave->query('SELECT u.id,u.name,u.staff_id,u.leave_grade,d.name AS department FROM users u
-            JOIN departments d ON d.id=u.department_id WHERE u.is_active AND (?=0 OR d.id=?)
+            JOIN departments d ON d.id=u.department_id JOIN roles r ON r.id=u.role_id
+            WHERE u.is_active AND r.code NOT IN (\'hr_manager\',\'hr_officer\',\'internal_control\') AND (?=0 OR d.id=?)
             ORDER BY u.name,u.id LIMIT 26 OFFSET ' . (($page-1)*25),[$department,$department])->fetchAll();
         $hasNext = count($people)>25;
         $rows = [];

@@ -267,8 +267,8 @@ $counts = Database::transaction($db, static function () use ($db, $now, $week, $
         $routes = ['supervisor'=>[$supervisor,'supervisor'],'hod'=>[$hod,'staff'],'hr'=>[$hrOfficer,'hr_officer']];
         if ($type==='annual') {
             $routes['control'] = [$control,'internal_control'];
+            $routes['final'] = [$reviewer,'hr_manager'];
         }
-        $routes['final'] = [$reviewer,'hr_manager'];
         $terms = $positionModel->verification($employee,$start);
         $isAnnual = $type==='annual';
         $consumes = $isAnnual || $type==='casual';

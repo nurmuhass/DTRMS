@@ -5,6 +5,7 @@ $profile = $data['profile'];
 $now = new DateTimeImmutable('now', new DateTimeZone('Africa/Lagos'));
 $today = $now->format('Y-m-d');
 $fixedEnd = $report['work_ended_at'] ?? null;
+$manualStart = !$fixedEnd && $fields['report_date'] < $today;
 $manualEnd = !$fixedEnd && $fields['report_date'] !== $today;
 $early = $fields['report_date'] === $today && $now < $now->setTime(17, 0);
 $backdated = $fields['report_date'] < $today;
@@ -56,15 +57,19 @@ $id = (int) ($report['id'] ?? 0);
                 <p class="intro">Reporting deadline <?= e($policy['report_deadline']) ?>.</p>
             <?php endif; ?>
         <?php endif; ?>
-        <dl class="report-facts">
+        <dl class="report-facts" data-automatic-start<?= $manualStart ? ' hidden' : '' ?>>
             <div><dt>Time started work (system-recorded entry)</dt><dd><?= e(report_timestamp($report['entry_corrected_at'] ?? $data['entryOpened'])) ?></dd></div>
         </dl>
         <?php if (!empty($report['entry_corrected_at'])): ?><p class="intro">Original entry <?= e(report_timestamp($data['entryOpened'])) ?></p><?php endif; ?>
-        <p class="intro">The system records when you open a new report. You can select an earlier report date. The entry timestamp stays the same and does not verify when work began.</p>
+        <div class="form-field" data-manual-start<?= $manualStart ? '' : ' hidden' ?>>
+            <label for="work_start_time">Historical Time Started Work</label>
+            <input id="work_start_time" name="work_start_time" type="time" value="<?= e(report_clock($fields['work_start_time'] ?? null)) ?>"<?= $manualStart ? ' required' : ' disabled' ?>>
+            <small>Enter the time you started work on the selected date, in Africa/Lagos time.</small>
+        </div>
         <p data-automatic-end<?= $manualEnd ? ' hidden' : '' ?>><?= $fixedEnd
             ? 'Recorded end: ' . e(report_timestamp($fixedEnd)) : 'The system records Time Ended when you submit this report.' ?></p>
         <div class="form-field" data-manual-end<?= $manualEnd ? '' : ' hidden' ?>>
-            <label for="work_end_time">Time ended</label>
+            <label for="work_end_time"><?= $manualStart ? 'Historical Time Ended' : 'Time ended' ?></label>
             <input id="work_end_time" name="work_end_time" type="time" value="<?= e(report_clock($fields['work_end_time'] ?? null)) ?>"<?= $manualEnd ? ' required' : ' disabled' ?>>
         </div>
     </section>

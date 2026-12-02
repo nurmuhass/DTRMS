@@ -52,7 +52,7 @@ expect($missingRow['actual'] === 0 && $missingRow['missing'] === 1, 'eligible pe
 $dayAttendance = $summaryModel->build('staff', $owner, ReportFilters::parse(['from' => $date, 'until' => $date], $asOf), $asOf);
 expect(!isset($dayAttendance['stats']['late']) && $dayAttendance['stats']['minutes'] === (int) $submitted['working_minutes'], 'recorded duration is shown without inferring lateness');
 $overnightAttendance = $makeSummary($yesterday);
-expect($overnightAttendance['stats']['minutes'] === 0, 'backdated report does not invent a work duration');
+expect($overnightAttendance['stats']['minutes'] === 285, 'backdated report includes the duration calculated from both manually entered times');
 
 if (!class_exists(Xlsx::class) || !class_exists(\Dompdf\Dompdf::class)) {
     expect(!in_array('--require-excel', $argv, true), 'export libraries available');

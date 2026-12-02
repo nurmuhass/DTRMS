@@ -5,6 +5,7 @@ namespace Dtrms\Controllers;
 
 use DomainException;
 use Dtrms\Core\View;
+use Dtrms\Models\PendingActions;
 use Dtrms\Middleware\Access;
 use Dtrms\Models\StaffReports;
 use Dtrms\Models\SupervisorReports;
@@ -16,6 +17,7 @@ use Dtrms\Services\SupervisorApproval;
 final class SupervisorController
 {
     public function __construct(
+        private PendingActions $pendingActions,
         private SupervisorReports $reports,
         private StaffReports $staffReports,
         private SupervisorApproval $approval,
@@ -28,6 +30,7 @@ final class SupervisorController
     {
         $id = (int) $actor['id'];
         return $this->view($actor, 'dashboard', 'Supervisor dashboard', [
+            'pendingActions' => $this->pendingActions->forDashboard($actor, 'supervisor'),
             'counts' => $this->reports->counts($id),
             'dutySchedule' => $this->dutySchedule->forDashboard($actor, '/supervisor'),
             'recent' => $this->reports->decisions($id, '', '', '', 1, 5)['rows'],

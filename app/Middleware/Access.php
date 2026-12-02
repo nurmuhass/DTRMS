@@ -13,7 +13,7 @@ final class Access
     {
     }
 
-    public function protected(string $permission, callable $handler, bool $allowTemporary = false, string|array|null $role = null): callable
+    public function protected(?string $permission, callable $handler, bool $allowTemporary = false, string|array|null $role = null): callable
     {
         return function () use ($permission, $handler, $allowTemporary, $role): string {
             $principal = $this->auth->current();
@@ -22,7 +22,7 @@ final class Access
                     ? HttpError::response(401, 'authentication_required', 'Sign in to continue.')
                     : self::redirect('/login');
             }
-            if (!self::permits($principal, $permission, $role)) {
+            if ($permission !== null && !self::permits($principal, $permission, $role)) {
                 return self::denied('You do not have permission to open this page.');
             }
             if ((bool) $principal['must_change_password'] && !$allowTemporary) {

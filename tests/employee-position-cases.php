@@ -133,4 +133,24 @@ expect((int)$leaveTermCalendar->policy('casual',($year-1) . '-12-31')['senior_da
 expect($hr->request('/leave/policies?as_of=' . $policyDate,200)->contains('Leave policy history'),'policy changes are visible in history');
 expect((int)$db->query("SELECT COUNT(*) FROM audit_logs WHERE event IN ('employee_position_assigned','employee_position_version_created')
     AND actor_id=$managerId")->fetchColumn()>=5,'position and assignment changes are audited');
+$positionLookup = '/hr-manager/staff/position-options?effective_from=' . $revisedOn;
+expect($hr->request($positionLookup,200,json:true)->contains('32000.05') || $hr->contains('32,000.05'),
+    'Position selector resolves future catalogue terms as of the assignment date');
+$officerBrowser->request($positionLookup,403,json:true);
+$positionCreation = '/hr-manager/staff/edit';
+$positionSetup = $hr->request($positionCreation,200);
+expect($positionSetup->contains('name="position_id"') && $positionSetup->contains('Senior Officer'), 'Create account lists managed PHML positions');
+$appointedFields = ['csrf'=>$positionSetup->csrf(),'position_id'=>(int)$catalog['Senior Officer']['id'],
+    'position_effective_from'=>$currentPositionDate,'staff_id'=>'POS-NEW-HIRE','name'=>'New Managed Hire',
+    'email'=>'new-managed-hire@example.test','role'=>'staff','department_id'=>$leaveDept];
+$hr->request($positionCreation,422,array_replace($appointedFields,['position_id'=>999999]));
+expect($userId('POS-NEW-HIRE')===0,'Invalid position rolls account creation back');
+$hr->request($positionCreation,200,$appointedFields);
+$newHire = $userId('POS-NEW-HIRE');
+$newHireTerms = $positions->verification($newHire,$currentPositionDate);
+expect($newHireTerms['name']==='Senior Officer' && $newHireTerms['grade']==='intermediate'
+    && (int)$newHireTerms['annual_days']===15 && $newHireTerms['allowance_amount']==='47343.75',
+    'Creating an employee with a managed position derives verified effective terms');
+$hr->request($positionCreation,422,array_replace($appointedFields,['role'=>'hr_officer','staff_id'=>'POS-OFFICE','email'=>'pos-office@example.test']));
+expect($userId('POS-OFFICE')===0,'Office account creation cannot assign a personal leave position');
 echo "PASS: exact position seeds, HR position management, effective-dated history and policy, allowance snapshots, and historical balance preservation\n";

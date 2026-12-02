@@ -46,7 +46,7 @@ expect($sendReport($editor, 422, array_replace($complete, ['report_date' => $tom
 expect($sendReport($editor, 422, array_replace($complete, ['report_date' => '2026-02-30']))->contains('valid reporting date'), 'invalid calendar date rejected');
 expect($sendReport($editor, 422, array_replace($complete, ['declared' => '']))->contains('Confirm the declaration'), 'declaration required for submission');
 expect($sendReport($editor, 422, array_replace($complete, ['report_date' => $yesterday, 'work_end_time' => 'bad']))->contains('valid Time ended'), 'malformed end time rejected');
-expect(!$portal->request($editor,200)->contains('name="arrival_time"') && !$form->contains('name="work_start_time"'), 'staff cannot enter arrival or work start values');
+expect(!$portal->request($editor,200)->contains('name="arrival_time"') && $form->contains('name="work_start_time" type="time" value="" disabled'), 'current-day start field is disabled');
 expect($sendReport($editor, 422, $complete)->contains('assign an active supervisor'), 'missing supervisor blocks completed report');
 
 expect(preg_match('/name="entry_key" value="([a-f0-9]{32})"/', $portal->body(), $entryMatch) === 1, 'new report embeds an opaque entry token');
@@ -78,6 +78,7 @@ $submitted = $db->query("SELECT * FROM daily_reports WHERE id = $reportId")->fet
 expect($submitted['status'] === 'submitted' && $submitted['working_minutes'] !== null && $submitted['work_ended_at'] === $submitted['submitted_at'] && $submitted['entry_opened_at'] === $row['entry_opened_at']
     && $submitted['first_submitted_at'] !== null && $submitted['submitted_at'] === $submitted['first_submitted_at'],
     'same-day submission preserves entry time and records duration and end time');
+expect($submitted['work_start_time']===null,'Same-day submission discards the forged staff-entered start and relies on the captured opening.');
 expect($submitted['entry_opened_at'] !== null && $submitted['arrival_time'] === null, 'server entry stored and forged arrival ignored');
 $portal->request($editLocation, 409);
 $sendReport($editLocation, 409, $complete + ['lock_version' => '3']);
@@ -121,7 +122,7 @@ expect(preg_match('/name="entry_key" value="([a-f0-9]{32})"/', $backdatedForm->b
 $night['entry_key'] = $backdateToken[1];
 $sendReport($editor, 303, $night);
 $nightRow = $db->query("SELECT report_date, entry_opened_at, working_minutes, reference_number FROM daily_reports WHERE staff_id = $owner AND report_date <> '$date'")->fetch();
-expect($nightRow['working_minutes'] === null && $nightRow['report_date'] < report_local_date($nightRow['entry_opened_at'])
+expect((int)$nightRow['working_minutes'] === 285 && $nightRow['report_date'] < report_local_date($nightRow['entry_opened_at'])
     && $nightRow['reference_number'] !== $row['reference_number'], 'backdated report retains actual opening date and distinct reference');
 
 $db->exec("UPDATE users SET future_reports_through = '$tomorrow' WHERE id = $owner");

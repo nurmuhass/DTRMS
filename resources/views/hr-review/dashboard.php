@@ -8,6 +8,7 @@
     <?php $manageSchedules = \Dtrms\Controllers\WeeklyScheduleController::managementPath($data['principal']); ?>
     <?php if ($manageSchedules !== null): ?><a class="button button-secondary" href="<?= e($manageSchedules) ?>">Manage weekly schedules</a><?php endif; ?>
 </div>
+<?php require $directory . '/partials/pending-actions.php'; ?>
 <section class="staff-stats" aria-label="Organizational report totals">
     <?php foreach ([
         'total' => 'Total organizational reports',

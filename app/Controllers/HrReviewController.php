@@ -5,6 +5,7 @@ namespace Dtrms\Controllers;
 
 use DomainException;
 use Dtrms\Core\View;
+use Dtrms\Models\PendingActions;
 use Dtrms\Middleware\Access;
 use Dtrms\Models\HrReviews;
 use Dtrms\Models\StaffReports;
@@ -16,6 +17,7 @@ use Dtrms\Services\HrApproval;
 final class HrReviewController
 {
     public function __construct(
+        private PendingActions $pendingActions,
         private HrReviews $reviews,
         private StaffReports $staffReports,
         private HrApproval $approval,
@@ -27,6 +29,7 @@ final class HrReviewController
     public function dashboard(array $actor): string
     {
         return $this->view($actor, 'dashboard', 'HR reporting dashboard', $this->reviews->dashboard() + [
+            'pendingActions' => $this->pendingActions->forDashboard($actor, 'hr'),
             'dutySchedule' => $this->dutySchedule->forDashboard($actor, $actor['role_code'] === 'hr_officer' ? '/hr-officer' : '/hr'),
         ]);
     }

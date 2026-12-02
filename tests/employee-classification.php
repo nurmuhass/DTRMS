@@ -126,7 +126,7 @@ $request = (int)$db->lastInsertId();
 $db->exec("INSERT INTO employee_annual_allowances(user_id,leave_year,request_id,status) VALUES ($held,$year,$request,'outstanding')");
 $adjust = ['decision'=>'adjust','version'=>'1','amount'=>'123.45','comments'=>'QA historical reconciliation'];
 denied(fn () => $leave->decide($request,$hr,$adjust),409);
-denied(fn () => $leave->decide($request,$control,$adjust),404);
+denied(fn () => $leave->decide($request,$control,$adjust),403);
 check($db->query("SELECT amount FROM employee_annual_allowances WHERE request_id=$request")->fetchColumn()===null,
     'Blocked adjustments leave amount unset.');
 $catalog->verify($hr,$held,$terms('junior',10,$tomorrow));

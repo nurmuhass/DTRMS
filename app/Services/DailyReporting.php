@@ -58,8 +58,9 @@ final class DailyReporting
 
                 $record = $this->validate($input, $profile, $submit, $now, $existing);
                 $record['entry_opened_at'] = $existing ? $existing['entry_opened_at'] : $opened;
-                $record['work_ended_at'] = $existing['work_ended_at'] ?? null;
-                $record['submission_timing'] = $existing['submission_timing'] ?? null;
+                $record['work_ended_at'] = $existing && $existing['report_date']===$record['report_date']
+                    ? $existing['work_ended_at'] : null;
+                $record['submission_timing'] = $existing && $existing['report_date']===$record['report_date'] ? $existing['submission_timing'] : null;
                 if ($submit) {
                     $record['submission_timing'] = $record['report_date'] < $now->format('Y-m-d') ? 'backdated'
                         : ($record['report_date'] > $now->format('Y-m-d') ? 'authorized_future'
@@ -74,9 +75,13 @@ final class DailyReporting
                     $record['work_end_time'] = $end->setTimezone($now->getTimezone())->format('H:i:s');
                     $record['working_minutes'] = self::duration($started, $record['work_ended_at'], $record['report_date']);
                     $record['overnight'] = 0;
-                } elseif ($submit && $record['submission_timing'] === 'backdated') {
-                    $record['working_minutes'] = self::historicalDuration($started, $record['work_end_time'], $record['report_date']);
-                    $record['overnight'] = 0;
+                } elseif ($record['report_date'] < $now->format('Y-m-d') && $record['work_start_time']!==null && $record['work_end_time']!==null) {
+                    [$record['working_minutes'],$record['overnight']] = $this->manualDuration(
+                        $record['work_start_time'],$record['work_end_time'],(int)$profile['department_id']);
+                    if ($submit && $record['overnight']
+                        && (new DateTimeImmutable($record['report_date'] . ' ' . $record['work_end_time'],$now->getTimezone()))->modify('+1 day') > $now) {
+                        throw new DomainException('Historical Time Ended cannot be in the future.');
+                    }
                 } else {
                     $record['working_minutes'] = !$submit && $existing && $existing['work_end_time'] === $record['work_end_time']
                         ? $existing['working_minutes'] : null;
@@ -90,6 +95,9 @@ final class DailyReporting
                     throw new DomainException('Ask HR to assign an active supervisor before submitting. You can still save a draft.');
                 }
 
+                if ($submit && !$existing && $record['report_date']===$now->format('Y-m-d') && $started===null) {
+                    throw new DomainException('Reopen New Daily Report to capture the current-day start time.');
+                }
                 $revision = $id === null ? 0 : $this->reports->latestRevision($id);
                 if ($returned && $revision === 0) {
                     // Preserve older returned records that predate submission snapshots.
@@ -119,6 +127,7 @@ final class DailyReporting
                 }
                 (new UserAccount($this->db))->audit($event, $staff, $staff, 'daily_report', $id, [
                     'report_date' => $record['report_date'], 'submission_revision' => $submit ? $revision : null, 'entry_opened_at' => $record['entry_opened_at'],
+                    'work_start_time' => $record['work_start_time'], 'work_end_time' => $record['work_end_time'],
                     'work_ended_at' => $record['work_ended_at'], 'submission_timing' => $record['submission_timing'],
                 ]);
 
@@ -155,8 +164,10 @@ final class DailyReporting
                 throw new DomainException(self::EARLY_WARNING);
             }
         }
-        $manualEnd = $date !== $today && empty($existing['work_ended_at']);
-        $end = $manualEnd ? self::time($input['work_end_time'], 'Time ended', $required) : null;
+        $fixed = $existing && $existing['report_date']===$date && !empty($existing['work_ended_at']);
+        $manualEnd = $date !== $today && !$fixed;
+        $end = $manualEnd ? self::time($input['work_end_time'] ?? '', 'Time ended', $required) : null;
+        $start = $date<$today && !$fixed ? self::time($input['work_start_time'] ?? '', 'historical Time Started Work',$required) : null;
         $declared = $input['declared'];
         if (!in_array($declared, ['', '1'], true) || ($required && $declared !== '1')) {
             throw new DomainException('Confirm the declaration before submitting.');
@@ -166,6 +177,7 @@ final class DailyReporting
             'department_id' => (int) $profile['department_id'],
             'report_date' => $date,
             'content' => self::reportText($input['content'], 'Work description', $required) ?? '',
+            'work_start_time' => $start,
             'work_end_time' => $end,
             'additional_information' => $information,
             'achievement' => self::reportText($input['achievement'], 'Key achievement', $required),
@@ -175,6 +187,24 @@ final class DailyReporting
             'reporter_staff_code' => $profile['staff_code'],
             'department_name_snapshot' => $profile['department'],
         ];
+    }
+
+    private function manualDuration(string $start,string $end,int $department): array
+    {
+        $startMinutes = (int)substr($start,0,2)*60 + (int)substr($start,3,2);
+        $endMinutes = (int)substr($end,0,2)*60 + (int)substr($end,3,2);
+        if ($endMinutes>$startMinutes) {
+            return [$endMinutes-$startMinutes,0];
+        }
+        if ($endMinutes<$startMinutes) {
+            $query = $this->db->prepare('SELECT earliest_arrival,latest_end FROM department_overnight_schedules WHERE department_id=?');
+            $query->execute([$department]);
+            $policy = $query->fetch();
+            if ($policy && $start>=$policy['earliest_arrival'] && $end<=$policy['latest_end']) {
+                return [1440-$startMinutes+$endMinutes,1];
+            }
+        }
+        throw new DomainException('Historical Time Ended must be after Time Started Work. Overnight times require an approved department shift.');
     }
 
     public static function historicalDuration(?string $start, string $end, string $date): ?int

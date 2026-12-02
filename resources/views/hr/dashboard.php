@@ -1,5 +1,6 @@
 <h1>HR dashboard</h1>
 <p class="intro">Manage organizational accounts, departments, and supervisor coverage.</p>
+<?php require $directory . '/partials/pending-actions.php'; ?>
 <div class="card-grid">
     <article class="card hr-metric">
         <h2>Active departments</h2>

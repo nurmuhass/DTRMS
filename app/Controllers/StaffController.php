@@ -6,6 +6,7 @@ namespace Dtrms\Controllers;
 use DateTimeImmutable;
 use DomainException;
 use Dtrms\Core\View;
+use Dtrms\Models\PendingActions;
 use Dtrms\Middleware\Access;
 use Dtrms\Models\StaffReports;
 use Dtrms\Models\WeeklySchedules;
@@ -16,6 +17,7 @@ use Dtrms\Services\DailyReporting;
 final class StaffController
 {
     public function __construct(
+        private PendingActions $pendingActions,
         private StaffReports $reports,
         private DailyReporting $reporting,
         private BrowserSession $browser,
@@ -43,6 +45,7 @@ final class StaffController
             }
         }
         return $this->render($actor, 'dashboard', 'Staff dashboard', [
+            'pendingActions' => $this->pendingActions->forDashboard($actor, 'staff'),
             'counts' => $this->reports->counts($staff),
             'weeks' => $weeks,
             'recent' => $this->reports->recent($staff),
@@ -108,7 +111,7 @@ final class StaffController
             if (!in_array($action, ['draft', 'submit'], true)) {
                 throw new DomainException('Choose to save or submit this report.');
             }
-            foreach (['report_date', 'work_end_time', 'content', 'additional_information',
+            foreach (['report_date', 'work_start_time', 'work_end_time', 'content', 'additional_information',
                 'achievement', 'challenges', 'declared', 'lock_version'] as $field) {
                 $value = $_POST[$field] ?? '';
                 if (!is_string($value) || strlen($value) > 16000 || !mb_check_encoding($value, 'UTF-8')) {

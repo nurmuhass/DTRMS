@@ -43,7 +43,7 @@ $hr->request($editLeaveDepartment,303,['csrf'=>$hr->request($editLeaveDepartment
 $baseLeaveDay = (new DateTimeImmutable(((int)date('Y')+1) . '-01-01'))->modify('next monday');
 $leaveDate = static fn (int $offset): string => $baseLeaveDay->modify("+$offset days")->format('Y-m-d');
 $leaveInput = static fn (string $type,int $start,int $end): array => [
-    'type'=>$type,'start_date'=>$leaveDate($start),'end_date'=>$leaveDate($end),'reason'=>'Request follows the department leave procedure.',
+    'type'=>$type,'start_date'=>$leaveDate($start),'end_date'=>$leaveDate($end),
     'location'=>'Lagos','contact'=>'+234 123456789','additional'=>'Employee provided context','confirmed'=>'1',
 ];
 $getLeave = static function (int $id) use ($db): array {
@@ -75,7 +75,17 @@ $holiday = $db->prepare('INSERT INTO work_holidays(holiday_date,name,department_
 $holiday->execute([$leaveDate(2),'Employee leave holiday fixture',$leaveDept,$managerId]);
 $previewLeave = $emp->request('/leave/days?' . http_build_query(['type'=>'annual','start'=>$leaveDate(0),'end'=>$leaveDate(9)]),200,json:true);
 expect(json_decode($previewLeave->body(),true)['days']===7,'server excludes one public holiday and the weekend');
+$pendingPanel = static function (TestBrowser $browser,string $path,string $role): string {
+    $markup = $browser->request($path,200)->body();
+    expect(preg_match('~<section[^>]*aria-label="Pending ' . $role . ' Actions"[^>]*>(.*?)</section>~s',$markup,$match)===1,
+        'Dashboard has an attention panel for ' . $role);
+    return $match[1];
+};
+expect(str_contains($pendingPanel($head,'/staff','HOD'),"You're all caught up"),'HOD sees an empty queue before receiving leave');
 $annual = $postLeave($emp,$leaveInput('annual',0,9)+['working_days'=>'555']);
+expect(substr_count($pendingPanel($leader,'/supervisor','Supervisor'),'/leave/view?id=' . $annual . '"')===1,
+    'Direct supervisor dashboard shows the pending leave once');
+expect(!$outsider->request('/staff',200)->contains('Pending HOD Actions'),'Staff without a department head assignment has no HOD panel');
 expect($getLeave($annual)['stage']==='supervisor' && (int)$getLeave($annual)['working_days']===7,'staff workflow starts at supervisor and ignores forged totals');
 expect($leader->request('/leave/review',200)->contains('/leave/view?id=' . $annual),'supervisor receives assigned review queue');
 expect($leader->request('/notifications',200)->contains('/leave/view?id=' . $annual),'stage notification links to request');
@@ -84,19 +94,53 @@ $outsider->request('/leave/document?id=' . $annual,404);
 $actionLeave($emp,$annual,'approve',403);
 $actionLeave($head,$annual,'approve',403);
 $actionLeave($leader,$annual,'return');
+expect(!str_contains($pendingPanel($leader,'/supervisor','Supervisor'),'/leave/view?id=' . $annual . '"'),
+    'Employee correction is not a supervisor action');
 expect($emp->request('/leave/view?id=' . $annual,200)->contains('Correct and resubmit'),'returned leave permits correction');
+$db->prepare('UPDATE employee_leave_requests SET reason=? WHERE id=?')->execute(['Legacy reason retained',$annual]);
 $postLeave($emp,array_replace($leaveInput('annual',0,9),['additional'=>'Clarified the original application']),303,$annual);
+expect($getLeave($annual)['reason']==='Legacy reason retained','Resubmission preserves previously stored reasons.');
+
 expect($getLeave($annual)['stage']==='supervisor','correction with unchanged dates resumes the returning stage');
 $actionLeave($leader,$annual,'approve');
+$hodPanel = $pendingPanel($head,'/staff','HOD');
+expect(str_contains($hodPanel,'1 pending action') && substr_count($hodPanel,'/leave/view?id=' . $annual . '"')===1,
+    'HOD attention count and row match');
 $actionLeave($head,$annual,'approve');
+expect(!str_contains($pendingPanel($head,'/staff','HOD'),'/leave/view?id=' . $annual . '"'),
+    'HOD decision removes the item');
+$hrInitial = $pendingPanel($hr,'/hr-manager','HR');
+expect(str_contains($hrInitial,'Initial HR approval') && str_contains($hrInitial,'/leave/view?id=' . $annual . '"'),
+    'Annual leave enters the initial HR queue');
 $actionLeave($hr,$annual,'approve');
+expect(!str_contains($pendingPanel($hr,'/hr','HR'),'/leave/view?id=' . $annual . '"'),
+    'HR cannot see an annual final action while Internal Control is pending');
 expect($getLeave($annual)['approved_leave_id']===null
     && $emp->request('/leave/view?id=' . $annual,200)->contains('HR Approved'),'HR approval is visible while compliance is still unaffected');
-expect($control->request('/leave/review',200)->contains('/leave/view?id=' . $annual),'Internal Control sees pending checking');
+$controlPending = $control->request('/leave/review',200);
+expect($controlPending->contains('Pending Internal Control Review') && $controlPending->contains('1 annual leave applications awaiting review')
+    && $controlPending->contains('/leave/view?id=' . $annual) && $controlPending->contains('Entered review'),
+    'Internal Control sees the annual review count and direct action');
+$initialControlNotice = $db->prepare("SELECT COUNT(*) FROM notification_events WHERE employee_leave_id=? AND user_id=? AND type='leave_action'");
+$initialControlNotice->execute([$annual,$leaveUsers['control']]);
+expect((int)$initialControlNotice->fetchColumn()===1,'Entering Internal Control publishes a single action notice.');
+
 $actionLeave($control,$annual,'return');
+$hrReturn = $pendingPanel($hr,'/hr','HR');
+expect(str_contains($hrReturn,'Returned to HR for clarification') && str_contains($hrReturn,'/leave/view?id=' . $annual . '"'),
+    'Internal Control return is an HR action');
+$afterReturn = $control->request('/leave/review',200);
+expect($afterReturn->contains('0 annual leave applications awaiting review') && $afterReturn->contains('Returned to HR for clarification')
+    && $afterReturn->contains('/leave/view?id=' . $annual),'Return clears pending and appears in the clarification section.');
 expect($getLeave($annual)['stage']==='hr','Internal Control can request HR clarification');
 $actionLeave($hr,$annual,'approve');
 $actionLeave($control,$annual,'approve');
+$hrFinal = $pendingPanel($hr,'/hr','HR');
+expect(str_contains($hrFinal,'Continue processing') && str_contains($hrFinal,'/leave/view?id=' . $annual . '"'),
+    'Annual final processing appears after Internal Control approval');
+$afterCheck = $control->request('/leave/review',200);
+expect($afterCheck->contains('0 annual leave applications awaiting review') && $afterCheck->contains('Completed Internal Control Reviews')
+    && $afterCheck->contains('/leave/view?id=' . $annual),'Completion clears pending and appears in completed reviews.');
 expect($emp->request('/leave/view?id=' . $annual,200)->contains('Internal Control Completed'),'controls completed before final processing');
 $actionLeave($control,$annual,'approve',403);
 $actionLeave($hr,$annual,'approve');
@@ -128,17 +172,16 @@ $supervisorLeave = $postLeave($leader,$leaveInput('sick',0,0));
 expect($getLeave($supervisorLeave)['stage']==='hod','supervisor personal leave starts with the HOD');
 $actionLeave($head,$supervisorLeave,'approve');
 $actionLeave($hr,$supervisorLeave,'approve');
-$actionLeave($control,$supervisorLeave,'approve');
-$actionLeave($hr,$supervisorLeave,'approve');
+$actionLeave($control,$supervisorLeave,'approve',403);
 expect($getLeave($supervisorLeave)['payment_status']===null,'non-annual leave has no payment tracking');
 $actionLeave($hr,$supervisorLeave,'outstanding',403);
 $pendingCasual = $postLeave($leader,$leaveInput('casual',112,112));
 expect($getLeave($pendingCasual)['stage']==='hod','Unverified supervisor can reserve independent casual leave.');
 $hodLeave = $postLeave($head,$leaveInput('official_assignment',0,0));
 expect($getLeave($hodLeave)['stage']==='hr','department head personal leave starts with HR even on a staff account');
+expect(str_contains($pendingPanel($hr,'/hr','HR'),'Final HR approval'), 'Non-annual leave is labelled as final HR approval');
 $actionLeave($hr,$hodLeave,'approve');
-$actionLeave($control,$hodLeave,'approve');
-$actionLeave($hr,$hodLeave,'approve');
+expect($getLeave($hodLeave)['stage']==='processed','Non-annual leave ends at HR approval.');
 
 $casual = $postLeave($emp,$leaveInput('casual',35,39));
 $postLeave($emp,$leaveInput('casual',42,42),422);
@@ -189,12 +232,15 @@ $oneDay = $postLeave($emp,$leaveInput('sick',$dayDuty,$dayDuty));
 expect((int)$employeeCompliance()['expected']===3,'submitted employee leave does not deduct any expected date');
 $actionLeave($leader,$oneDay,'approve');
 $actionLeave($head,$oneDay,'approve');
-$actionLeave($hr,$oneDay,'approve');
-$actionLeave($control,$oneDay,'approve');
-expect((int)$employeeCompliance()['expected']===3,'partially processed request still leaves compliance unchanged');
+expect((int)$employeeCompliance()['expected']===3,'Upstream approval still leaves compliance unchanged');
 $actionLeave($hr,$oneDay,'approve');
 expect((int)$employeeCompliance()['expected']===2 && (int)$employeeCompliance()['exempt_days']===1,
     'finalized employee leave exempts exactly one selected workday');
+$nonAnnualNotices = $db->prepare("SELECT COUNT(*) FROM notification_events WHERE employee_leave_id=?
+    AND user_id=? AND type='leave_action'");
+$nonAnnualNotices->execute([$oneDay,$leaveUsers['control']]);
+expect((int)$nonAnnualNotices->fetchColumn()===0,'A non-annual application never creates an Internal Control action notice.');
+
 $actionLeave($hr,$oneDay,'cancel');
 expect((int)$employeeCompliance()['expected']===3,'cancelled finalized leave restores the previously expected day');
 
@@ -216,26 +262,84 @@ try {
     $outsider->request($docPath,404);
     $actionLeave($leader,$documentLeaveId,'approve');
     $actionLeave($head,$documentLeaveId,'approve');
+    $control->request($docPath,404);
     $actionLeave($hr,$documentLeaveId,'approve');
-    expect($control->request($docPath,200)->body()===file_get_contents($samplePng),'Internal Control can review the private attachment at their stage');
+    expect($getLeave($documentLeaveId)['stage']==='processed','Non-annual leave ignores the legacy Internal Control setting.');
 } finally {
     unlink($samplePng);
 }
+$legacyNonAnnual = $postLeave($emp,$leaveInput('official_assignment',119,119));
+$actionLeave($leader,$legacyNonAnnual,'approve');
+$actionLeave($head,$legacyNonAnnual,'approve');
+$legacyVersion = (int)$getLeave($legacyNonAnnual)['version']+1;
+$db->prepare("UPDATE employee_leave_requests SET stages=JSON_ARRAY('supervisor','hod','hr','control','final'),stage='control',version=? WHERE id=?")
+    ->execute([$legacyVersion,$legacyNonAnnual]);
+$db->prepare("INSERT INTO employee_leave_history (request_id,revision,request_version,actor_id,actor_role,stage,action)
+        VALUES (?,1,?,?,'hr_manager','hr','approve')")
+    ->execute([$legacyNonAnnual,$legacyVersion,$managerId]);
+$actionLeave($control,$legacyNonAnnual,'approve',403);
+$actionLeave($hr,$legacyNonAnnual,'reroute');
+expect($getLeave($legacyNonAnnual)['stage']==='processed','Authorized repair finalizes legacy non-annual leave using its prior HR decision');
+$historyRows = (new \Dtrms\Services\EmployeeLeave($db,new \Dtrms\Services\LeaveAttachments(''),
+    new \Dtrms\Services\EmployeeLeaveCalendar($db)))->history($legacyNonAnnual);
+expect(count(array_filter($historyRows,static fn (array $entry): bool => $entry['stage']==='hr' && $entry['action']==='approve'))===1
+    && end($historyRows)['action']==='route_corrected','Legacy correction keeps one HR decision and adds audit history');
 $restoreOfficerLeave = $db->prepare("INSERT IGNORE INTO role_permissions(role_id,permission_id)
     SELECT r.id,p.id FROM roles r CROSS JOIN permissions p WHERE r.code='hr_officer' AND p.code='employee_leave_hr'");
 $restoreOfficerLeave->execute();
 $actionLeave($officerBrowser,$annual,'outstanding',403);
 $leaveBalancePage = '/leave/balances?' . http_build_query(['department'=>$leaveDept,'year'=>$baseLeaveDay->format('Y')]);
 expect($hr->request($leaveBalancePage,200)->contains('Employee Leave QA') && $hr->contains('Annual leave'),'HR can review balances by department and year');
-$control->request($leaveBalancePage,403);
-$actionLeave($hr,$documentLeaveId,'reroute');
-expect($getLeave($documentLeaveId)['stage']==='supervisor'
-    && $emp->request('/leave/view?id=' . $documentLeaveId,200)->contains('Rerouted'),
-    'authorized rerouting restarts approvals and preserves the previous review history');
-$actionLeave($leader,$documentLeaveId,'approve');
-$actionLeave($head,$documentLeaveId,'approve');
-$actionLeave($officerBrowser,$documentLeaveId,'approve');
-expect($getLeave($documentLeaveId)['stage']==='control','ordinary HR approval is separate from payment permission');
+$control->request($leaveBalancePage,200);
+$control->request('/leave/view?id=' . $annual,200);
+expect($control->contains('Remaining available days') && !$control->contains('name="payment_reference"'),
+    'Internal Control sees balance contributors while payment actions remain unavailable');
+expect($control->request('/leave/review?' . http_build_query(['q'=>'EL-EMPLOYEE','status'=>'rejected']),200)->contains('/leave/view?id=' . $hrRejected),
+    'Internal Control searches historical rejected applications by staff ID');
+foreach ([$hr,$officerBrowser,$control] as $office) {
+    $office->request('/leave',303,location:'/leave/review');
+    $office->request('/leave/apply',403);
+    $office->request('/leave/days',403);
+    $office->request('/leave/apply',403,['csrf'=>$office->request('/leave/review',200)->csrf()]+$leaveInput('casual',0,0));
+}
+$provisionLeaveUser->execute([$leaveDept,'EL-BACKUP','Backup Leave QA','leave-backup@example.test',$leaveHash,'junior','supervisor']);
+$backupLeaveId = (int)$db->lastInsertId();
+$backupLeave = new TestBrowser($argv[1]);
+$loginWith($backupLeave,'leave-backup@example.test',$leavePassword,303,'/');
+$db->prepare("INSERT INTO department_supervisors(department_id,supervisor_id,assignment_role,assigned_by) VALUES (?,?,'backup',?)")
+    ->execute([$leaveDept,$backupLeaveId,$managerId]);
+expect($backupLeave->request('/leave/review',200)->contains('/leave/view?id=' . $annual),
+    'Dept backup sees the same authorized application');
+expect($backupLeave->request('/leave/view?id=' . $oneDay,200)->contains('Schedule and duty during requested leave'),
+    'Backup with scope sees per-date duty details');
+$actionLeave($backupLeave,$annual,'approve',403);
+$futureDuty = $postLeave($emp,$leaveInput('official_assignment',$dayDuty+1,$dayDuty+2));
+$dayView = $backupLeave->request('/leave/view?id=' . $futureDuty,200);
+expect($dayView->contains('>Scheduled<') && $dayView->contains('>Not Scheduled<')
+    && $dayView->contains('>Pending Leave<'),'Leave dates distinguish selected from unselected scheduled days.');
+
+$past = new DateTimeImmutable('monday last week');
+$shown = $postLeave($emp,array_replace($leaveInput('official_assignment',0,0),[
+    'start_date'=>$past->format('Y-m-d'),'end_date'=>$past->modify('+2 days')->format('Y-m-d'),
+]));
+$db->prepare("INSERT INTO daily_reports(staff_id,department_id,report_date,content,status,arrival_time,work_start_time)
+    VALUES (?,?,?,'Disposable attendance record','submitted','08:00','08:30')")
+    ->execute([$leaveUsers['employee'],$leaveDept,$past->format('Y-m-d')]);
+$db->prepare("INSERT INTO staff_absence_requests(staff_id,department_id,scheduled_date,submitted_by,reason,status,decided_by,decided_at)
+    VALUES (?,?,?,?,'Verified disposable absence','approved',?,CURRENT_TIMESTAMP)")
+    ->execute([$leaveUsers['employee'],$leaveDept,$past->modify('+1 day')->format('Y-m-d'),$leaveUsers['leader'],$managerId]);
+$detail = $backupLeave->request('/leave/view?id=' . $shown,200);
+expect($detail->contains('On Duty (reported)') && $detail->contains('Not on Duty (approved absence)')
+    && $detail->contains('Attendance unavailable'),'Duty labels distinguish reports, approved absence and missing evidence.');
+$head->request('/logout',303,['csrf'=>$head->request('/',200)->csrf()],'/login');
+$head->request('/leave',303,location:'/login');
+$loginWith($head,'leave-head@example.test',$leavePassword,303,'/');
+
+$control->request('/logout',405);
+$control->request('/logout',403,['csrf'=>'invalid']);
+$control->request('/logout',303,['csrf'=>$control->request('/',200)->csrf()],'/login');
+$control->request('/leave/review',303,location:'/login');
+$loginWith($control,'leave-control@example.test',$leavePassword,303,'/');
 
 if ($smtpPort !== false && $smtpPort !== '') {
     $deliveryPolicy = array_replace($storedSettings->configuration(),[

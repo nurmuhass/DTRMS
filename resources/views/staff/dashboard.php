@@ -2,6 +2,7 @@
     <div><h1>Staff dashboard</h1><p class="intro">Daily reporting for <?= e($data['principal']['name']) ?></p></div>
     <a class="button" href="/staff/reports/edit">New daily report</a>
 </div>
+<?php require $directory . '/partials/pending-actions.php'; ?>
 <section class="staff-stats" aria-label="Report totals">
     <?php foreach ([
         'total' => ['Total reports', ''],

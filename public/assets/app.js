@@ -14,6 +14,7 @@ applyTheme();
 document.addEventListener('DOMContentLoaded', initializePortal);
 
 function initializePortal() {
+    initializeAccountPositions();
     for (const input of document.querySelectorAll('input[type="password"]')) {
         const fieldName = input.labels?.[0]?.textContent.trim().toLowerCase() || 'password';
         const row = document.createElement('div');
@@ -46,6 +47,8 @@ function initializePortal() {
         const reportDate = reportForm.querySelector('#report_date');
         const manual = reportForm.querySelector('[data-manual-end]');
         const end = manual.querySelector('input');
+        const manualStart = reportForm.querySelector('[data-manual-start]');
+        const start = manualStart.querySelector('input');
         const information = reportForm.querySelector('#additional_information');
         const earlyWarning = reportForm.querySelector('#report-early-warning');
         const backdatedWarning = reportForm.querySelector('#report-backdated-warning');
@@ -55,6 +58,12 @@ function initializePortal() {
             const today = [parts.year, parts.month, parts.day].join('-');
             const selected = reportDate.value;
             const needsEnd = selected !== '' && selected !== today && reportForm.dataset.fixedEnd !== '1';
+            const needsStart = selected !== '' && selected < today && reportForm.dataset.fixedEnd !== '1';
+            manualStart.hidden = !needsStart;
+            start.disabled = !needsStart;
+            start.required = needsStart;
+            end.labels[0].textContent = needsStart ? 'Historical Time Ended' : 'Time ended';
+            reportForm.querySelector('[data-automatic-start]').hidden = needsStart;
             manual.hidden = !needsEnd;
             end.disabled = !needsEnd;
             end.required = needsEnd;
@@ -406,5 +415,42 @@ function initializePortal() {
             form.removeAttribute('aria-busy');
             form.querySelector('.is-submitting')?.classList.remove('is-submitting');
         });
+    });
+}
+
+function initializeAccountPositions() {
+    const date = document.querySelector('#account-position-date');
+    const position = document.querySelector('#account-position');
+    const status = document.querySelector('#account-position-status');
+    if (!date || !position || !status) return;
+
+    let pending;
+    date.addEventListener('change', async () => {
+        pending?.abort();
+        if (!date.value || !date.checkValidity()) return;
+        const request = new AbortController();
+        pending = request;
+        status.textContent = 'Loading positions for the effective date…';
+        try {
+            const query = new URLSearchParams({effective_from: date.value});
+            const response = await fetch('/hr-manager/staff/position-options?' + query, {
+                headers: {Accept: 'application/json'}, signal: request.signal,
+            });
+            if (!response.ok) throw new Error('Position lookup failed');
+            const options = await response.json();
+            if (pending !== request) return;
+
+            const selected = position.value;
+            position.replaceChildren(new Option('Leave pending classification', ''));
+            for (const option of options) {
+                position.add(new Option(option.label, option.id));
+            }
+            position.value = options.some(option => String(option.id) === selected) ? selected : '';
+            status.textContent = options.length ? '' : 'No active positions for this date.';
+        } catch (error) {
+            if (error.name !== 'AbortError') {
+                status.textContent = 'Could not refresh positions. The server will validate the selection when you save.';
+            }
+        }
     });
 }

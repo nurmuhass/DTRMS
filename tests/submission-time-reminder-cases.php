@@ -76,11 +76,38 @@ $priorFields = array_replace($fields, ['report_date' => $previous->format('Y-m-d
 $expectError(static fn () => $timeReports->save($owner, null, $priorFields, true, $day->setTime(17, 0), $opened), DailyReporting::BACKDATED_WARNING);
 $expectError(static fn () => $timeReports->save($owner, null, array_replace($priorFields, ['work_end_time' => '',
     'additional_information' => 'Network outage.']), true, $day->setTime(17, 0), $opened), 'valid Time ended');
+$missingStart = array_replace($priorFields,['work_start_time'=>'','additional_information'=>'Network outage.']);
+$expectError(static fn () => $timeReports->save($owner,null,$missingStart,true,$day->setTime(17,0),$opened),'historical Time Started Work');
+$invalidOrder = array_replace($priorFields,['work_start_time'=>'18:00','additional_information'=>'Network outage.']);
+$expectError(static fn () => $timeReports->save($owner,null,$invalidOrder,true,$day->setTime(17,0),$opened),'Historical Time Ended must be after');
+$equalTimes = array_replace($priorFields,['work_start_time'=>'16:20','additional_information'=>'Network outage.']);
+$expectError(static fn () => $timeReports->save($owner,null,$equalTimes,true,$day->setTime(17,0),$opened),'Historical Time Ended must be after');
 $lateId = $timeReports->save($owner, null, array_replace($priorFields, ['additional_information' => 'Network outage.']),
     true, $day->setTime(17, 0), $opened);
 $late = $reportModel->find($owner, $lateId);
 expect($late['submission_timing'] === 'backdated' && $late['work_end_time'] === '16:20:00' && $late['work_ended_at'] === null
-    && $late['working_minutes'] === null && $late['submitted_at'] === WeeklyCompliance::utc($day->setTime(17, 0)), 'backdated report retains manual end and actual submission, without invented duration');
+    && (int)$late['working_minutes'] === 470 && $late['submitted_at'] === WeeklyCompliance::utc($day->setTime(17, 0)), 'backdated report retains manual times and actual submission, with calculated duration');
+
+$lateReview = $anotherReviewer->request("/supervisor/report?id=$lateId",200);
+expect($lateReview->contains('Historical Time Started Work (staff-entered)') && $lateReview->contains('Actual submission time')
+    && $lateReview->contains('7 h 50 min') && $lateReview->contains('Network outage.'),'Supervisor view identifies both times and actual submission.');
+$anotherReviewer->request("/supervisor/report?id=$lateId",303,[
+    'csrf'=>$lateReview->csrf(),'lock_version'=>'1','decision'=>'approved','comments'=>'Historical times reviewed.',
+]);
+$lateHr = $hr->request("/hr/reports/view?id=$lateId",200);
+expect($lateHr->contains('Historical Time Ended (staff-entered)') && $lateHr->contains('7 h 50 min')
+    && $lateHr->contains('Actual submission time'),'HR sees the historical times after supervisor approval.');
+
+$historicalShift = array_replace($priorFields,['report_date'=>$day->modify('-90 days')->format('Y-m-d'),
+    'work_start_time'=>'22:30','work_end_time'=>'05:15','additional_information'=>'Historical night shift.']);
+$departmentForShift = (int)$reportModel->profile($owner)['department_id'];
+$db->prepare("INSERT INTO department_overnight_schedules(department_id,earliest_arrival,latest_end) VALUES (?,'20:00','06:00')")
+    ->execute([$departmentForShift]);
+$overnightId = $timeReports->save($owner,null,$historicalShift,true,$day->setTime(17,0),$opened);
+$overnight = $reportModel->find($owner,$overnightId);
+expect((int)$overnight['overnight']===1 && (int)$overnight['working_minutes']===405 && $overnight['work_ended_at']===null,
+    'Department overnight policy allows a date-crossing 405-minute historical shift.');
+$db->prepare('DELETE FROM department_overnight_schedules WHERE department_id=?')->execute([$departmentForShift]);
 
 $historicalStart = WeeklyCompliance::utc($previous->setTime(8, 0));
 expect(DailyReporting::historicalDuration($historicalStart, '16:20:00', $previous->format('Y-m-d')) === 500,

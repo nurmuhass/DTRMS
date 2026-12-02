@@ -89,7 +89,19 @@ final class HrManagement
             throw new DomainException(PasswordPolicy::MESSAGE);
         }
         $hash = PasswordPolicy::hash($password);
-        $this->write(fn () => $this->insertUser($person, $input['role'], $hash, $actor), 'The staff ID or email is already in use.');
+        $position = filter_var($input['position_id'] ?? '',FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (($input['position_id'] ?? '') !== '' && (!$position || EmployeeLeave::office(['role_code'=>$input['role']]))) {
+            throw new DomainException('Choose an eligible active position for an employee account.');
+        }
+        $this->write(function () use ($person,$input,$hash,$actor,$position): void {
+            $id = $this->insertUser($person,$input['role'],$hash,$actor);
+            if ($position) {
+                (new \Dtrms\Models\EmployeePositions($this->db))->assign($actor,$id,$position,[
+                    'effective_from'=>$input['position_effective_from'] ?? null,
+                    'reason'=>'Position selected when HR created the employee account.',
+                ]);
+            }
+        },'The staff ID or email is already in use.');
 
         return $password;
     }
@@ -245,7 +257,7 @@ final class HrManagement
         });
     }
 
-    private function insertUser(array $person, string $role, string $hash, array $actor): void
+    private function insertUser(array $person, string $role, string $hash, array $actor): int
     {
         $this->activeDepartment($person['department']);
         $this->org->query('INSERT INTO users (staff_id, name, email, department_id, role_id, password_hash, job_title, leave_grade)
@@ -255,6 +267,7 @@ final class HrManagement
         $id = (int) $this->db->lastInsertId();
         (new Notifications($this->db))->publish($id, 'account_created', null, 'created');
         $this->audit('account_created', $actor, $id, 'user', $id, ['staff_id' => $person['staffId'], 'role' => $role]);
+        return $id;
     }
 
     private function target(int $id, array $actor): array

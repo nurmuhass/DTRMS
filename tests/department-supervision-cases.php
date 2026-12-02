@@ -28,7 +28,7 @@ $coverageRecord = $db->query("SELECT * FROM daily_reports WHERE staff_id=$covera
 $coverageId = (int) $coverageRecord['id'];
 $coverageReview = '/supervisor/report?id=' . $coverageId;
 expect($coverageRecord['report_date'] === $yesterday && report_local_date($coverageRecord['entry_opened_at']) === (new DateTimeImmutable('today'))->format('Y-m-d')
-    && $coverageRecord['working_minutes'] === null, 'department-only coverage permits submission and stores true backdated entry');
+    && (int)$coverageRecord['working_minutes'] > 0, 'department-only coverage permits submission and stores true backdated entry');
 expect($authorizedReviewer->request($coverageReview,200)->contains('Optional staff context for reviewers')
     && $authorizedReviewer->contains('Backdated report'), 'primary can review and see additional information');
 expect($anotherReviewer->request('/supervisor/reports?name=Dual+Review+Staff',200)->contains($coverageRecord['reference_number']), 'backup can see pending queue');

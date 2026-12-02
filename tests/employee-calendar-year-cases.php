@@ -163,9 +163,6 @@ $actionLeave($head,$correctionCycle,'approve');
 $actionLeave($hr,$correctionCycle,'return');
 $postLeave($positionEmployee,$leaveInput('official_assignment',175,175),303,$correctionCycle);
 expect($getLeave($correctionCycle)['stage']==='hr','HR correction returns to the HR approval stage');
-$actionLeave($hr,$correctionCycle,'approve');
-$actionLeave($control,$correctionCycle,'reject',403);
-$actionLeave($control,$correctionCycle,'approve');
 $actionLeave($hr,$correctionCycle,'reject',422,['comments'=>'']);
 $actionLeave($hr,$correctionCycle,'reject');
 expect($getLeave($correctionCycle)['stage']==='rejected' && !$getLeave($correctionCycle)['approved_leave_id'],
@@ -213,8 +210,7 @@ $ordinaryCasual=$postLeave($positionEmployee,$leaveInput('casual',182,182));
 $actionLeave($leader,$ordinaryCasual,'approve');
 $actionLeave($head,$ordinaryCasual,'approve');
 $actionLeave($hr,$ordinaryCasual,'approve');
-$actionLeave($control,$ordinaryCasual,'approve');
-$actionLeave($hr,$ordinaryCasual,'approve');
+$actionLeave($control,$ordinaryCasual,'approve',403);
 expect($getLeave($ordinaryCasual)['payment_status']===null && $getLeave($ordinaryCasual)['allowance_amount']===null,
     'fully processed casual leave creates neither a quoted nor a settled allowance');
 $finance->execute([$yearEmployee,$calendarYear]);

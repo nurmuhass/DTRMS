@@ -65,7 +65,7 @@ $router->add('POST', '/change-password', $access->csrf(
     $access->protected('password_change', [$authController, 'change'], allowTemporary: true)
 ));
 $router->add('POST', '/logout', $access->csrf(
-    $access->protected('session_logout', [$authController, 'logout'], allowTemporary: true)
+    $access->protected(null, [$authController, 'logout'], allowTemporary: true)
 ));
 
 $monitoring = new TechnicalMonitoring($database, $policy['session_idle_minutes']);
@@ -111,7 +111,8 @@ $router->add('GET', '/reports/analytics', $access->protected('portal_access', [$
 $router->add('GET', '/reports/export', $access->protected('portal_access', [$reporting, 'export']));
 $router->add('GET', '/administration/export', $access->protected('technical_workspace',
     [$reporting, 'administrative'], role: 'system_admin'));
-$staff = new StaffController($staffReports, new DailyReporting($database, $staffReports), $browser, $weeklySchedules,
+$pendingActions = new \Dtrms\Models\PendingActions($database);
+$staff = new StaffController($pendingActions, $staffReports, new DailyReporting($database, $staffReports), $browser, $weeklySchedules,
     array_intersect_key($policy, array_flip(['work_start', 'work_end', 'arrival_grace', 'report_deadline']))
     + ['weekly_start'=>(new WeeklySchedules($database))->start() ?: '9999-12-31']);
 foreach ([
@@ -134,7 +135,7 @@ $router->add('POST', '/notifications/read', $access->protected('portal_access', 
 $router->add('POST', '/notifications/read-all', $access->protected('portal_access', $access->csrf([$inbox, 'readAll'])));
 
 $supervisorReports = new SupervisorReports($database);
-$supervisor = new SupervisorController($supervisorReports, $staffReports,
+$supervisor = new SupervisorController($pendingActions, $supervisorReports, $staffReports,
     new SupervisorApproval($database, $supervisorReports, $staffReports, $notifications), $browser, $dutySchedule);
 foreach ([
     '/supervisor' => 'dashboard',
@@ -149,7 +150,7 @@ foreach ([
 $router->add('POST', '/supervisor/report', $access->protected('supervisor_workspace',
     $access->csrf([$supervisor, 'decide']), role: 'supervisor'));
 
-$hrReview = new HrReviewController($hrReviews, $staffReports, new HrApproval($database, $hrReviews, $notifications), $browser, $dutySchedule);
+$hrReview = new HrReviewController($pendingActions, $hrReviews, $staffReports, new HrApproval($database, $hrReviews, $notifications), $browser, $dutySchedule);
 $router->add('GET', '/hr-officer', $access->protected(HrReviews::READ, [$hrReview, 'dashboard'], role: 'hr_officer'));
 foreach ([
     '/hr' => 'dashboard',
@@ -199,7 +200,7 @@ foreach (['/hr-manager/positions'=>['index'], '/hr-manager/positions/edit'=>['fo
 }
 $employeeLeave = new \Dtrms\Controllers\EmployeeLeaveController(
     new \Dtrms\Services\EmployeeLeave($database,$leaveAttachments,$leaveCalendar),
-    $leaveAttachments,$browser);
+    $leaveAttachments,$browser,$submissionMonitoring);
 foreach (['/leave'=>['index'], '/leave/apply'=>['form','save'], '/leave/view'=>['detail','decide'],
     '/leave/days'=>['preview'], '/leave/document'=>['download'], '/leave/review'=>['review'],
     '/leave/policies'=>['policy','savePolicy'], '/leave/balances'=>['balanceRegister']] as $path=>$handlers) {
@@ -232,7 +233,7 @@ $router->add('GET', '/hr-manager/schedules', $access->protected('hr_manage_organ
     [$scheduleController, 'index'], role: 'hr_manager'));
 $router->add('POST', '/hr-manager/schedules', $access->protected('hr_manage_organization',
     $access->csrf([$scheduleController, 'save']), role: 'hr_manager'));
-$hr = new HrController($organization, new HrManagement($database, $organization), $browser, new \Dtrms\Models\DepartmentSupervisors($database), $dutySchedule, $employeePositions);
+$hr = new HrController($pendingActions, $organization, new HrManagement($database, $organization), $browser, new \Dtrms\Models\DepartmentSupervisors($database), $dutySchedule, $employeePositions);
 foreach ([
     '/hr-manager' => ['dashboard'],
     '/hr-manager/departments' => ['departments'],
@@ -241,6 +242,7 @@ foreach ([
     '/hr-manager/departments/status' => [null, 'departmentStatus'],
     '/hr-manager/staff' => ['directory'],
     '/hr-manager/staff/edit' => ['userForm', 'saveUser'],
+    '/hr-manager/staff/position-options' => ['positionOptions'],
     '/hr-manager/staff/access' => ['account', 'saveAccount'],
     '/hr-manager/staff/supervisor' => ['assignment', 'saveAssignment'],
     '/hr-manager/staff/import' => ['import', 'upload'],

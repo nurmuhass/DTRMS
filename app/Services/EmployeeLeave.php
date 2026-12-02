@@ -29,9 +29,14 @@ final class EmployeeLeave
     {
     }
 
+    public static function office(array $actor): bool
+    {
+        return in_array($actor['role_code'] ?? '', ['hr_officer','hr_manager','internal_control'],true);
+    }
+
     public function profile(int $id, bool $lock = false): array
     {
-        $person = $this->query("SELECT u.id,u.name,u.job_title,u.department_id,u.leave_grade,u.is_active,d.name AS department,
+        $person = $this->query("SELECT u.id,u.name,u.job_title,u.department_id,u.leave_grade,u.is_active,r.code AS role_code,d.name AS department,
             d.is_active AS department_active,hod.id AS hod_id,
             COALESCE(direct.id,primary_supervisor.id) AS supervisor_id,
             COALESCE(direct.name,primary_supervisor.name) AS supervisor_name,
@@ -73,9 +78,28 @@ final class EmployeeLeave
         return $result;
     }
 
+    public function annualSummary(int $employee,int $year,string $asOf): array
+    {
+        $person = $this->profile($employee);
+        $date = max("$year-01-01",min($asOf,"$year-12-31"));
+        $balance = $this->calendar->balanceAt($employee,$person['leave_grade'],'annual',$year,$date);
+        $balance['remaining'] = $balance['entitlement']===null ? null : $balance['entitlement']-$balance['taken']-$balance['pending'];
+        $requests = $this->query("SELECT l.id,l.start_date,l.end_date,l.stage,y.workdays FROM employee_leave_year_days y
+            JOIN employee_leave_requests l ON l.id=y.request_id WHERE l.user_id=? AND y.leave_year=? AND l.type_code='annual'
+            AND l.consumes_balance AND l.stage NOT IN ('rejected','cancelled') ORDER BY l.start_date,l.id",[$employee,$year])->fetchAll();
+        $legacy = $this->query("SELECT GREATEST(l.start_date,?) AS start_date,LEAST(l.end_date,?) AS end_date
+            FROM staff_leaves l LEFT JOIN employee_leave_requests request ON request.approved_leave_id=l.id
+            WHERE l.user_id=? AND l.leave_type='annual' AND l.status='approved' AND l.start_date<=? AND l.end_date>=?
+            AND request.id IS NULL ORDER BY l.start_date,l.id",["$year-01-01","$year-12-31",$employee,"$year-12-31","$year-01-01"])->fetchAll();
+        return compact('year','balance','requests','legacy');
+    }
+
     public function preview(int $id, string $start, string $end, string $type): array
     {
         $person = $this->profile($id);
+        if (self::office($person)) {
+            throw new DomainException('Office accounts cannot apply for personal leave.',403);
+        }
         if (!DailyReporting::validDate($start) || !DailyReporting::validDate($end)) {
             throw new DomainException('Choose valid leave dates.');
         }
@@ -110,12 +134,18 @@ final class EmployeeLeave
 
     public function find(int $id): ?array
     {
-        return $this->query('SELECT l.*,d.name AS department,COALESCE(l.type_label,p.label) AS label,payer.name AS payer,finance.request_id AS finance_request,
+        return $this->query('SELECT l.*,d.name AS department,employee.staff_id,supervisor.name AS direct_supervisor,
+            COALESCE((SELECT u.name FROM department_supervisors a JOIN users u ON u.id=a.supervisor_id
+                WHERE a.department_id=l.department_id AND a.assignment_role=\'primary\' AND a.ended_at IS NULL),supervisor.name) AS primary_supervisor,
+            (SELECT GROUP_CONCAT(u.name ORDER BY u.name SEPARATOR \', \') FROM department_supervisors a JOIN users u ON u.id=a.supervisor_id
+                WHERE a.department_id=l.department_id AND a.assignment_role=\'backup\' AND a.ended_at IS NULL) AS backup_supervisors,
+            COALESCE(l.type_label,p.label) AS label,payer.name AS payer,finance.request_id AS finance_request,
             finance.amount AS finance_amount,finance.payment_reference AS finance_reference,finance.remarks AS finance_remarks,
             (SELECT paid.id FROM employee_leave_requests paid WHERE paid.user_id=l.user_id AND paid.id<>l.id AND paid.type_code=\'annual\'
                 AND paid.payment_status=\'paid\' AND COALESCE(paid.allowance_year,YEAR(paid.start_date))=COALESCE(l.allowance_year,YEAR(l.start_date))
                 ORDER BY paid.id LIMIT 1) AS allowance_paid_elsewhere
             FROM employee_leave_requests l JOIN departments d ON d.id=l.department_id JOIN employee_leave_policies p ON p.code=l.type_code
+            JOIN users employee ON employee.id=l.user_id LEFT JOIN users supervisor ON supervisor.id=l.supervisor_id
             LEFT JOIN users payer ON payer.id=l.payment_updated_by
             LEFT JOIN employee_annual_allowances finance ON l.type_code=\'annual\' AND finance.user_id=l.user_id
                 AND finance.leave_year=COALESCE(l.allowance_year,YEAR(l.start_date)) WHERE l.id=?',[$id])->fetch() ?: null;
@@ -130,10 +160,28 @@ final class EmployeeLeave
     public function mayView(array $actor, array $request): bool
     {
         $id = (int)$actor['id'];
-        return $id === (int)$request['user_id'] || Access::permits($actor,self::HR) || Access::permits($actor,self::PAYMENT)
+        return ($id === (int)$request['user_id'] && !self::office($actor)) || Access::permits($actor,self::HR) || Access::permits($actor,self::PAYMENT)
             || $id === (int)$request['supervisor_id'] || $id === (int)$request['hod_id']
-            || (Access::permits($actor,self::CONTROL) && in_array('control',json_decode($request['stages'],true,16,JSON_THROW_ON_ERROR),true)
-                && ($request['stage']==='control' || $this->query("SELECT 1 FROM employee_leave_history WHERE request_id=? AND stage='control' LIMIT 1",[$request['id']])->fetchColumn()));
+            || Access::permits($actor,self::CONTROL)
+            || $this->supervisesRequest($id,$request);
+    }
+
+    public function mayDownload(array $actor,array $request): bool
+    {
+        $id = (int)$actor['id'];
+        return ($id===(int)$request['user_id'] && !self::office($actor))
+            || Access::permits($actor,self::HR) || Access::permits($actor,self::PAYMENT)
+            || $id===(int)$request['supervisor_id'] || $id===(int)$request['hod_id']
+            || (Access::permits($actor,self::CONTROL) && $request['type_code']==='annual'
+                && ($request['stage']==='control' || $this->query("SELECT 1 FROM employee_leave_history
+                    WHERE request_id=? AND stage='control' LIMIT 1",[$request['id']])->fetchColumn()));
+    }
+
+    private function supervisesRequest(int $id,array $request): bool
+    {
+        return (bool)$this->query('SELECT 1 FROM effective_staff_supervisors scope
+            JOIN users u ON u.id=scope.staff_id WHERE scope.staff_id=? AND scope.supervisor_id=? AND u.department_id=?',
+            [$request['user_id'],$id,$request['department_id']])->fetchColumn();
     }
 
     public function mayAct(array $actor, array $request): bool
@@ -145,14 +193,18 @@ final class EmployeeLeave
         return match ($request['stage']) {
             'supervisor'=>(int)$request['supervisor_id']===$id && (int)$this->profile((int)$request['user_id'],$this->db->inTransaction())['supervisor_id']===$id,
             'hod'=>(int)$request['hod_id']===$id && (int)$this->profile((int)$request['user_id'],$this->db->inTransaction())['hod_id']===$id,
-            'hr','final'=>Access::permits($actor,self::HR),
-            'control'=>Access::permits($actor,self::CONTROL),
+            'hr'=>Access::permits($actor,self::HR),
+            'final'=>$request['type_code']==='annual' && Access::permits($actor,self::HR),
+            'control'=>$request['type_code']==='annual' && Access::permits($actor,self::CONTROL),
             default=>false,
         };
     }
 
     public function submit(array $actor, array $input, ?array $attachment, int $id = 0): int
     {
+        if (self::office($actor)) {
+            throw new DomainException('Office accounts cannot apply for personal leave.',403);
+        }
         $user = (int)$actor['id'];
         $type = self::text($input['type'] ?? null,32,'leave type');
         $start = self::text($input['start_date'] ?? null,10,'start date');
@@ -162,7 +214,6 @@ final class EmployeeLeave
         if (!preg_match('/\A[+0-9() .-]{5,50}\z/', $contact) || !preg_match('/[0-9]/',$contact)) {
             throw new DomainException('Enter a valid contact number.');
         }
-        $reason = self::text($input['reason'] ?? null,2000,'leave reason');
         $additional = self::text($input['additional'] ?? '',2000,'additional information',false);
         if (($input['confirmed'] ?? null) !== '1') {
             throw new DomainException('Confirm that you reviewed the request before submitting.');
@@ -170,8 +221,11 @@ final class EmployeeLeave
 
         $file = $this->files->store($attachment);
         try {
-            return Database::transaction($this->db,function () use ($user,$type,$start,$end,$location,$contact,$reason,$additional,$file,$id,$input): int {
+            return Database::transaction($this->db,function () use ($user,$type,$start,$end,$location,$contact,$additional,$file,$id,$input): int {
                 $person = $this->profile($user,true);
+                if (self::office($person)) {
+                    throw new DomainException('Office accounts cannot apply for personal leave.',403);
+                }
                 if (empty($person['is_active'])) {
                     throw new DomainException('This account cannot submit leave.',403);
                 }
@@ -234,16 +288,20 @@ final class EmployeeLeave
                     }
                 }
                 $workflow = json_encode($stages,JSON_THROW_ON_ERROR);
+                $previousStages = $previous ? json_decode($previous['stages'],true,16,JSON_THROW_ON_ERROR) : [];
+                if ($type!=='annual') {
+                    $previousStages = array_values(array_diff($previousStages,['control','final']));
+                }
                 $resume = $previous && $previous['type_code']===$type && $previous['start_date']===$start && $previous['end_date']===$end
                     && (int)$previous['working_days']===$total && (bool)$previous['consumes_balance']===(bool)$policy['consumes_balance']
                     && (bool)$previous['allowance']===(bool)$policy['allowance']
                     && (int)$previous['department_id']===(int)$person['department_id'] && (int)$previous['supervisor_id']===(int)$supervisor
-                    && (int)$previous['hod_id']===(int)$hod && json_decode($previous['stages'],true,16,JSON_THROW_ON_ERROR)===$stages;
-                $stage = $resume ? $previous['return_stage'] : $stages[0];
+                    && (int)$previous['hod_id']===(int)$hod && $previousStages===$stages;
+                $stage = $resume ? (in_array($previous['return_stage'],$stages,true)?$previous['return_stage']:'hr') : $stages[0];
                 $allowance = $type==='annual' && $policy['allowance'];
                 $values = [$person['department_id'],$person['name'],$issued['name'] ?? $person['job_title'],$person['supervisor_name'],$supervisor,$hod,
                     $workflow,$stage,$type,$start,$end,$total,(int)$policy['consumes_balance'],(int)$policy['allowance'],
-                    $location,$contact,$reason,$additional ?: null,$currentFile,
+                    $location,$contact,$previous['reason'] ?? '',$additional ?: null,$currentFile,
                     $issued===null?null:json_encode($issued,JSON_THROW_ON_ERROR),
                     $allowance ? ($issued['allowance_amount'] ?? null) : null,$allowance?(int)substr($start,0,4):null,$policy['label']];
                 $fields = 'department_id,employee_name,employee_position,supervisor_name,supervisor_id,hod_id,stages,stage,type_code,
@@ -296,7 +354,12 @@ final class EmployeeLeave
             $owner = (int)$request['user_id'];
             $comments = self::text($input['comments'] ?? '',2000,'comments',in_array($decision,['reject','return','cancel','reroute'],true)
                 || ($stage==='control' && $decision==='approve'));
-            if ($decision==='reroute') {
+            $legacyCompletion = $decision==='reroute' && $request['type_code']!=='annual' && in_array($stage,['control','final'],true)
+                && !$request['approved_leave_id']
+                && $by!==$owner && Access::permits($actor,'hr_manage_organization','hr_manager') && Access::permits($actor,self::HR)
+                && $this->query("SELECT 1 FROM employee_leave_history WHERE request_id=? AND revision=? AND stage='hr' AND action='approve' LIMIT 1",
+                    [$id,$request['revision']])->fetchColumn();
+            if ($decision==='reroute' && !$legacyCompletion) {
                 $this->reroute($request,$actor,$comments);
                 return;
             }
@@ -304,8 +367,11 @@ final class EmployeeLeave
                 $this->payment($request,$actor,$decision,$input,$comments);
                 return;
             }
-            if ($decision==='cancel') {
-                if (!(($by===$owner && !in_array($stage,['processed','rejected','cancelled'],true))
+            if ($legacyCompletion) {
+                $next = 'processed';
+                $decision = 'route_corrected';
+            } elseif ($decision==='cancel') {
+                if (!(($by===$owner && !self::office($actor) && !in_array($stage,['processed','rejected','cancelled'],true))
                     || ($by!==$owner && Access::permits($actor,self::HR) && $stage==='processed' && $request['payment_status']!=='paid'))) {
                     throw new DomainException('This request cannot be cancelled by your account.',403);
                 }
@@ -319,8 +385,26 @@ final class EmployeeLeave
                 if ($position===false) {
                     throw new \LogicException('Invalid leave workflow stage.');
                 }
+                if ($request['type_code']==='annual' && $decision==='approve' && $stage==='control'
+                    && !$this->query("SELECT 1 FROM employee_leave_history WHERE request_id=?
+                        AND stage='hr' AND action='approve'
+                        AND request_version>(SELECT COALESCE(MAX(request_version),0) FROM employee_leave_history
+                            WHERE request_id=? AND action='restarted') LIMIT 1",[$id,$id])->fetchColumn()) {
+                    throw new DomainException('HR must approve before Internal Control can review annual leave.',409);
+                }
+                if ($request['type_code']==='annual' && $decision==='approve' && $stage==='final'
+                    && !$this->query("SELECT 1 FROM employee_leave_history WHERE request_id=? AND stage='control' AND action='approve'
+                        AND request_version>(SELECT COALESCE(MAX(request_version),0) FROM employee_leave_history
+                            WHERE request_id=? AND action='restarted') LIMIT 1",[$id,$id])->fetchColumn()) {
+                    throw new DomainException('Internal Control must approve before annual leave can be finalized.',409);
+                }
                 $next = match ($decision) {
-                    'approve'=>$stages[$position+1] ?? 'processed',
+                    'approve'=>match (true) {
+                        $stage==='hr' && $request['type_code']!=='annual'=>'processed',
+                        $stage==='hr'=>'control',
+                        $stage==='control'=>'final',
+                        default=>$stages[$position+1] ?? 'processed',
+                    },
                     'reject'=>'rejected',
                     'return'=>$stage==='control' ? 'hr' : 'returned',
                 };
@@ -351,6 +435,9 @@ final class EmployeeLeave
                             $available = $this->calendar->balanceAt($owner,$grade,$request['type_code'],(int)$year['leave_year'],
                                 max($request['start_date'],$year['leave_year'] . '-01-01'),$id,
                                 (int)$year['leave_year']===(int)substr($request['start_date'],0,4)?$issued:null)['requestable'];
+                            if ($request['type_code']==='annual' && $available===null) {
+                                throw new DomainException('Pending HR Classification. Verify the annual terms before finalizing.',409);
+                            }
                             if ($available !== null && (int)$year['workdays'] > $available) {
                                 throw new DomainException('The current entitlement no longer covers this request. Review the balance before finalizing.',409);
                             }
@@ -368,8 +455,20 @@ final class EmployeeLeave
             $this->query("UPDATE employee_leave_requests SET stage=?,return_stage=?,approved_leave_id=?,
                 payment_status=IF(?='processed' AND allowance,'outstanding',payment_status),version=version+1 WHERE id=?",
                 [$next,$next==='returned'?$stage:null,$approved,$next,$id]);
+            $routeChange = null;
+            if (($stage==='hr' && $decision==='approve') || $legacyCompletion) {
+                $old = json_decode($request['stages'],true,16,JSON_THROW_ON_ERROR);
+                $corrected = array_values(array_diff($old,['control','final']));
+                if ($request['type_code']==='annual') {
+                    array_push($corrected,'control','final');
+                }
+                if ($corrected!==$old) {
+                    $this->query('UPDATE employee_leave_requests SET stages=? WHERE id=?',[json_encode($corrected,JSON_THROW_ON_ERROR),$id]);
+                    $routeChange = ['old_stages'=>$old,'stages'=>$corrected];
+                }
+            }
             $updated = $this->find($id);
-            $event = $this->record($updated,$by,$stage,$decision,$comments ?: null);
+            $event = $this->record($updated,$by,$legacyCompletion?'routing':$stage,$decision,$comments ?: null,$routeChange);
             $this->ledger($event,$updated,$days,$request,$days);
             if ($next==='processed' && $request['type_code']==='annual' && $request['allowance']) {
                 $this->registerAllowance($updated);
@@ -409,10 +508,14 @@ final class EmployeeLeave
             return;
         }
         $previousStages = json_decode($request['stages'],true,16,JSON_THROW_ON_ERROR);
-        [$stages,$supervisor,$hod] = $this->route($person,['internal_review'=>in_array('control',$previousStages,true)]);
+        [$stages,$supervisor,$hod] = $this->route($person,['code'=>$request['type_code']]);
         $id = (int)$request['id'];
+        $next = in_array($request['stage'],$stages,true) ? $request['stage'] : 'hr';
+        if ($stages===$previousStages && (int)$supervisor===(int)$request['supervisor_id'] && (int)$hod===(int)$request['hod_id']) {
+            throw new DomainException('The pending routing already matches the current rules and reporting hierarchy.',409);
+        }
         $this->query('UPDATE employee_leave_requests SET stages=?,stage=?,supervisor_id=?,supervisor_name=?,hod_id=?,
-            version=version+1 WHERE id=?',[json_encode($stages,JSON_THROW_ON_ERROR),$stages[0],$supervisor,$person['supervisor_name'],$hod,$id]);
+            version=version+1 WHERE id=?',[json_encode($stages,JSON_THROW_ON_ERROR),$next,$supervisor,$person['supervisor_name'],$hod,$id]);
         $updated = $this->find($id);
         $this->record($updated,(int)$actor['id'],'routing','rerouted',$reason,[
             'previous_stages'=>$previousStages,'stages'=>$stages,'previous_supervisor'=>$request['supervisor_id'],
@@ -564,14 +667,14 @@ final class EmployeeLeave
         if (in_array('hod',$stages,true) && (!$hod || $hod===$owner)) {
             throw new DomainException('Ask HR to assign an active department head before submitting this leave request.',428);
         }
-        if (!$this->recipients(self::HR,$owner) || (($policy['internal_review'] || !empty($policy['allowance'])) && !$this->recipients(self::CONTROL,$owner))) {
+        if (!$this->recipients(self::HR,$owner) || (($policy['code']==='annual') && !$this->recipients(self::CONTROL,$owner))) {
             throw new DomainException('Ask HR to configure eligible HR and Internal Control reviewers for this leave request.',428);
         }
         $stages[] = 'hr';
-        if ($policy['internal_review'] || !empty($policy['allowance'])) {
+        if ($policy['code']==='annual') {
             $stages[] = 'control';
+            $stages[] = 'final';
         }
-        $stages[] = 'final';
         return [$stages,in_array('supervisor',$stages,true)?$supervisor:null,in_array('hod',$stages,true)?$hod:null];
     }
 
@@ -746,9 +849,10 @@ final class EmployeeLeave
             }
             $values[$key] = $value;
         }
-        foreach (['consumes_balance','document_required','allowance','internal_review','prorate'] as $key) {
+        foreach (['consumes_balance','document_required','allowance','prorate'] as $key) {
             $values[$key] = (int)(($input[$key] ?? '')==='1');
         }
+        $values['internal_review'] = (int)($code==='annual');
         if (($values['allowance'] && $code!=='annual') || ($values['consumes_balance']
             && in_array(null,array_slice($values,0,3),true))) {
             throw new DomainException('Consuming an entitlement requires all three category limits. Allowance applies only to annual leave.');

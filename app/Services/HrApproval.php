@@ -77,7 +77,7 @@ final class HrApproval
             }
             $minutes = match (true) {
                 !empty($current['work_ended_at']) => DailyReporting::duration($utc, $current['work_ended_at'], $current['report_date']),
-                $current['submission_timing'] === 'backdated' && !empty($current['work_end_time'])
+                $current['submission_timing'] === 'backdated' && empty($current['work_start_time']) && !empty($current['work_end_time'])
                     => DailyReporting::historicalDuration($utc, $current['work_end_time'], $current['report_date']),
                 default => $current['working_minutes'],
             };

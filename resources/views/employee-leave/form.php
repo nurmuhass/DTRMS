@@ -30,7 +30,6 @@ $value = static fn (string $key): string => is_string($fields[$key] ?? null) ? $
         <p><output aria-live="polite" data-leave-days>Choose a leave type and dates to calculate working days.</output></p>
         <div class="form-field"><label for="leave-location">Location during leave</label><input id="leave-location" name="location" maxlength="200" value="<?= e($value('location')) ?>" required></div>
         <div class="form-field"><label for="leave-contact">Contact number during leave</label><input id="leave-contact" name="contact" type="tel" maxlength="50" value="<?= e($value('contact')) ?>" required></div>
-        <div class="form-field"><label for="leave-reason">Reason</label><textarea id="leave-reason" name="reason" maxlength="2000" required><?= e($value('reason')) ?></textarea></div>
         <div class="form-field"><label for="leave-additional">Additional information (optional)</label><textarea id="leave-additional" name="additional" maxlength="2000"><?= e($value('additional')) ?></textarea></div>
         <div class="form-field"><label for="leave-document">Supporting document</label>
             <input id="leave-document" name="document" type="file" accept=".pdf,.png,.jpg,.jpeg" data-existing-document="<?= empty($data['request']['attachment_path'])?'0':'1' ?>">

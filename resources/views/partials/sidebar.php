@@ -17,7 +17,9 @@
                 <?php if (\Dtrms\Controllers\StaffAbsenceController::canRead($principal)): ?>
                     <a class="nav-link" href="/absences"<?= $view === 'absences/index' ? ' aria-current="page"' : '' ?>>Scheduled-day absences</a>
                 <?php endif; ?>
-                <?php if (in_array('portal_access', $principal['permissions'], true)): ?>
+                <?php if (\Dtrms\Services\EmployeeLeave::office($principal)): ?>
+                    <a class="nav-link" href="/leave/review"<?= $view === 'employee-leave/review' ? ' aria-current="page"' : '' ?>>Leave review</a>
+                <?php elseif (in_array('portal_access', $principal['permissions'], true)): ?>
                     <a class="nav-link" href="/leave"<?= $view === 'employee-leave/index' ? ' aria-current="page"' : '' ?>>Leave Management</a>
                 <?php endif; ?>
                 <a class="nav-link" href="/notifications"<?= $view === 'notifications' ? ' aria-current="page"' : '' ?>>Notifications</a>
