@@ -1,0 +1,3 @@
+# Use Require local alone during loopback validation.
+Require local
+Require ip 10.0.50.0/24

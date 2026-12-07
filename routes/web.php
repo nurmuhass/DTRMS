@@ -202,7 +202,7 @@ $employeeLeave = new \Dtrms\Controllers\EmployeeLeaveController(
     new \Dtrms\Services\EmployeeLeave($database,$leaveAttachments,$leaveCalendar),
     $leaveAttachments,$browser,$submissionMonitoring);
 foreach (['/leave'=>['index'], '/leave/apply'=>['form','save'], '/leave/view'=>['detail','decide'],
-    '/leave/days'=>['preview'], '/leave/document'=>['download'], '/leave/review'=>['review'],
+    '/leave/days'=>['preview'], '/leave/document'=>['download'], '/leave/review'=>['review'], '/leave/allowances'=>['allowances'],
     '/leave/policies'=>['policy','savePolicy'], '/leave/balances'=>['balanceRegister']] as $path=>$handlers) {
     $policyRoute = $path==='/leave/policies';
     $permission = $policyRoute ? 'hr_manage_organization' : 'portal_access';

@@ -28,7 +28,7 @@ $value = static fn (string $key): string => is_string($fields[$key] ?? null) ? $
         </div>
         <p class="intro">Working days exclude weekends and applicable public holidays.</p>
         <p><output aria-live="polite" data-leave-days>Choose a leave type and dates to calculate working days.</output></p>
-        <div class="form-field"><label for="leave-location">Location during leave</label><input id="leave-location" name="location" maxlength="200" value="<?= e($value('location')) ?>" required></div>
+        <div class="form-field"><label for="leave-location">Location (HQ/State)</label><input id="leave-location" name="location" maxlength="200" value="<?= e($value('location')) ?>" required></div>
         <div class="form-field"><label for="leave-contact">Contact number during leave</label><input id="leave-contact" name="contact" type="tel" maxlength="50" value="<?= e($value('contact')) ?>" required></div>
         <div class="form-field"><label for="leave-additional">Additional information (optional)</label><textarea id="leave-additional" name="additional" maxlength="2000"><?= e($value('additional')) ?></textarea></div>
         <div class="form-field"><label for="leave-document">Supporting document</label>

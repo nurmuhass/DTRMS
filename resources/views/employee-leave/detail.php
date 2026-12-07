@@ -11,7 +11,8 @@ foreach ($history as $event) {
     }
     $latest[$event['stage']] = $event;
 }
-$maySeeAllowance = $data['own'] || Access::permits($data['principal'],EmployeeLeave::HR) || Access::permits($data['principal'],EmployeeLeave::PAYMENT);
+$control = Access::permits($data['principal'],EmployeeLeave::CONTROL);
+$maySeeAllowance = $data['own'] || $control || Access::permits($data['principal'],EmployeeLeave::HR) || Access::permits($data['principal'],EmployeeLeave::PAYMENT);
 $actionPath = '/leave/view?id=' . (int)$request['id'];
 ?>
 <?php if ($data['error']): ?><p class="alert" role="alert"><?= e($data['error']) ?></p><?php endif; ?>
@@ -65,7 +66,11 @@ $actionPath = '/leave/view?id=' . (int)$request['id'];
 <?php if ($maySeeAllowance && $request['allowance'] && $request['type_code']==='annual'): ?>
 <section class="card staff-panel">
     <h2>Annual leave allowance</h2>
-    <p>Amount recorded for this application <strong><?= e(ngn_amount($request['allowance_amount'])) ?></strong></p>
+    <?php if ($data['allowancePolicy']): ?>
+        <p>Approved annual leave entitlement <strong><?= (int)$data['allowancePolicy']['annual_days'] ?> working days</strong></p>
+        <p>Approved annual leave allowance <strong><?= e(ngn_amount($data['allowancePolicy']['allowance_amount'])) ?></strong></p>
+        <p>Applicable policy effective <?= e($data['allowancePolicy']['position_version_from'] ?? $data['allowancePolicy']['effective_from'] ?? '') ?></p>
+    <?php else: ?><p>Pending HR Classification — Allowance not established.</p><?php endif; ?>
     <?php if ($request['finance_request'] && (int)$request['finance_request']===(int)$request['id'] && $request['finance_amount']!==$request['allowance_amount']): ?>
         <p>Authorized adjusted allowance <strong><?= e(ngn_amount($request['finance_amount'])) ?></strong></p>
     <?php endif; ?>
@@ -94,19 +99,19 @@ $actionPath = '/leave/view?id=' . (int)$request['id'];
             <?php endforeach; ?>
         </ul>
     <?php endif; ?>
-    <?php if (!$data['own'] && $stage==='processed' && (int)$request['finance_request']===(int)$request['id'] && !$request['allowance_paid_elsewhere'] && Access::permits($data['principal'],EmployeeLeave::PAYMENT)): ?>
+    <?php if (!$control && !$data['own'] && $stage==='processed' && (int)$request['finance_request']===(int)$request['id'] && !$request['allowance_paid_elsewhere'] && Access::permits($data['principal'],EmployeeLeave::PAYMENT)): ?>
         <form method="post" action="<?= e($actionPath) ?>">
             <?php require $directory . '/auth/csrf.php'; ?>
             <input type="hidden" name="version" value="<?= (int)$request['version'] ?>">
             <?php if ($request['payment_status']!=='paid'): ?>
-            <div class="form-field"><label for="payment-date">Payment date</label><input type="date" id="payment-date" name="payment_date" value="<?= e($request['payment_date'] ?? '') ?>"></div>
-            <div class="form-field"><label for="payment-reference">Payment reference</label><input id="payment-reference" name="payment_reference" maxlength="250" value="<?= e($request['finance_reference'] ?? '') ?>"></div>
+            <div class="form-field"><label for="payment-date">Payment date</label><input type="date" id="payment-date" name="payment_date" max="<?= e(date('Y-m-d')) ?>" value="<?= e($data['paymentInput']['payment_date'] ?? $request['payment_date'] ?? date('Y-m-d')) ?>"></div>
+            <div class="form-field"><label for="payment-reference">Payment reference</label><input id="payment-reference" name="payment_reference" maxlength="250" value="<?= e($data['paymentInput']['payment_reference'] ?? $request['finance_reference'] ?? '') ?>"></div>
             <?php else: ?>
                 <div class="form-field"><label for="payment-effective-date">Correction effective date</label>
                     <input id="payment-effective-date" type="date" name="effective_from" min="<?= e(date('Y-m-d')) ?>" value="<?= e(date('Y-m-d')) ?>">
                 </div>
             <?php endif; ?>
-            <div class="form-field"><label for="payment-remarks">Payment remarks or adjustment reason</label><textarea id="payment-remarks" name="comments" maxlength="2000"><?= e($request['finance_remarks'] ?? '') ?></textarea></div>
+            <div class="form-field"><label for="payment-remarks">Payment remarks or adjustment reason</label><textarea id="payment-remarks" name="comments" maxlength="2000"><?= e($data['paymentInput']['comments'] ?? $request['finance_remarks'] ?? '') ?></textarea></div>
             <div class="form-field"><label for="payment-adjustment">Authorized allowance adjustment (NGN)</label>
                     <input id="payment-adjustment" name="amount" type="number" min="0" max="999999999999.99" step="0.01"></div>
             <div class="report-actions">

@@ -20,6 +20,7 @@
 </div>
 <div class="hr-actions">
     <a class="button button-secondary" href="/leave/review">Employee leave workflow</a>
+    <a class="button button-secondary" href="/leave/allowances">Annual Leave Allowances Awaiting Payment</a>
     <a class="button" href="/hr-manager/staff/edit">Create account</a>
     <a class="button button-secondary" href="/hr-manager/departments/edit">Create department</a>
 </div>

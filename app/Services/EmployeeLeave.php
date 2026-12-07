@@ -61,9 +61,9 @@ final class EmployeeLeave
         return array_combine($codes,array_map(fn (string $code): array => $this->policy($code,$date),$codes));
     }
 
-    public function classification(int $employee, int $year): ?array
+    public function classification(int $employee, int $year, ?string $asOf = null): ?array
     {
-        $date = max("$year-01-01",min(date('Y-m-d'),"$year-12-31"));
+        $date = $asOf ?? max("$year-01-01",min(date('Y-m-d'),"$year-12-31"));
         return (new EmployeePositions($this->db))->verification($employee,$date);
     }
 
@@ -550,7 +550,8 @@ final class EmployeeLeave
 
     private function payment(array $request,array $actor,string $status,array $input,string $comments): void
     {
-        if (!Access::permits($actor,self::PAYMENT) || (int)$actor['id']===(int)$request['user_id'] || $request['stage']!=='processed'
+        if (!Access::permits($actor,self::PAYMENT) || Access::permits($actor,self::CONTROL)
+            || (int)$actor['id']===(int)$request['user_id'] || $request['stage']!=='processed'
             || $request['type_code']!=='annual' || !$request['allowance']) {
             throw new DomainException('This request is unavailable for payment tracking.',403);
         }
@@ -622,8 +623,12 @@ final class EmployeeLeave
             throw new DomainException('This payment is already recorded. Use an audited correction to amend the allowance amount.',409);
         }
         $date = $input['payment_date'] ?? null;
+        $reference = self::text($input['payment_reference'] ?? '',250,'payment reference',false);
         if ($status==='paid' && (!is_string($date) || !DailyReporting::validDate($date) || $date>date('Y-m-d'))) {
-            throw new DomainException('Enter the payment date and its reference or remarks.');
+            throw new DomainException('Enter a valid payment date on or before today.');
+        }
+        if ($status==='paid' && $reference==='' && $comments==='') {
+            throw new DomainException('Enter a payment reference or payment remarks.');
         }
         $registeredTerms = $allowance['position_terms']===null ? null : json_decode($allowance['position_terms'],true,16,JSON_THROW_ON_ERROR);
         if ($status==='paid' && (!isset($registeredTerms['verification_id']) || $allowance['amount']!==$approvedAmount)) {
@@ -634,7 +639,6 @@ final class EmployeeLeave
             [$request['user_id'],$request['id'],$request['allowance_year'] ?? substr($request['start_date'],0,4)])->fetchColumn()) {
             throw new DomainException('An annual leave allowance payment is already recorded for this employee and entitlement year.',409);
         }
-        $reference = self::text($input['payment_reference'] ?? mb_substr($comments,0,250),250,'payment reference',$status==='paid');
         $this->query('UPDATE employee_annual_allowances SET status=?,payment_date=?,payment_reference=?,remarks=?,recorded_by=? WHERE request_id=?',
             [$status,$status==='paid'?$date:null,$reference ?: null,$comments ?: null,$actor['id'],$request['id']]);
         $this->query('UPDATE employee_leave_requests SET payment_status=?,payment_date=?,payment_reference=?,payment_updated_by=?,

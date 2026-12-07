@@ -1,0 +1,11 @@
+# Copy to private-runtime/local-settings.inc and fill in the confirmed values there.
+SetEnv APP_ENV production
+SetEnv APP_ALLOW_LOOPBACK_HTTP 0
+SetEnv APP_TIMEZONE Africa/Lagos
+SetEnv APP_BASE_URL "https://10.0.50.178:8443"
+SetEnv DB_HOST 127.0.0.1
+SetEnv DB_PORT 33742
+SetEnv DB_NAME dtrms_local
+SetEnv DB_USER "REPLACE_WITH_APPROVED_RUNTIME_ACCOUNT"
+SetEnv DB_PASSWORD "REPLACE_IN_PRIVATE_FILE_ONLY"
+SetEnv LEAVE_STORAGE_DIR "C:/DTRMS-private/leave"

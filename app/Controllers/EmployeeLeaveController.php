@@ -121,7 +121,15 @@ final class EmployeeLeaveController
         }
         $duty = $actor['role_code']==='supervisor' || $canSeeBalance || (int)$actor['id']===(int)$request['hod_id']
             ? $this->dutyDays($request) : [];
+        $snapshot = json_decode($request['position_snapshot'] ?? 'null',true,16,JSON_THROW_ON_ERROR);
+        $allowancePolicy = $request['type_code']==='annual'
+            ? $this->leave->classification((int)$request['user_id'],(int)substr($request['start_date'],0,4),$request['start_date']) : null;
+        if ($allowancePolicy && isset($snapshot['verification_id'])) {
+            $allowancePolicy = $snapshot;
+        }
         return $this->render($actor,'detail','Leave application #' . $request['id'],[
+            'allowancePolicy'=>$allowancePolicy,
+            'paymentInput'=>$error===null ? [] : array_filter($_POST,'is_string'),
             'request'=>$request,'mayDownload'=>$this->leave->mayDownload($actor,$request),'balanceSummary'=>$balanceYears,'duty'=>$duty,'history'=>$this->leave->history((int)$request['id']),'mayAct'=>$this->leave->mayAct($actor,$request),
             'allowanceCorrections'=>(int)$request['finance_request']===(int)$request['id'] &&
                 ((int)$actor['id']===(int)$request['user_id'] || Access::permits($actor,EmployeeLeave::HR) || Access::permits($actor,EmployeeLeave::PAYMENT))
@@ -235,8 +243,83 @@ final class EmployeeLeaveController
             'employees'=>$canSeeBalances ? $this->leave->query('SELECT id,name,staff_id FROM users ORDER BY name,id',[])->fetchAll() : [],'year'=>$year,'balances'=>$staff ? $this->leave->balances($staff,$year) : [],
             'onLeave'=>$hr ? (int)$this->leave->query("SELECT COUNT(DISTINCT user_id) FROM staff_leaves
                 WHERE status='approved' AND ? BETWEEN start_date AND end_date",[date('Y-m-d')])->fetchColumn() : null,
-            'outstanding'=>$hr ? (int)$this->leave->query("SELECT COUNT(*) FROM employee_annual_allowances WHERE status='outstanding' AND leave_year=?",[$year])->fetchColumn() : null,
+            'outstanding'=>$hr ? count((new \Dtrms\Services\AnnualAllowanceRegister($this->leave))->rows($year,0,0,'','unpaid')) : null,
         ]);
+    }
+
+    public function allowances(array $actor): string
+    {
+        $canPay = Access::permits($actor,EmployeeLeave::PAYMENT) && !Access::permits($actor,EmployeeLeave::CONTROL);
+        $control = Access::permits($actor,EmployeeLeave::CONTROL);
+        if (!$control && !$canPay && !Access::permits($actor,EmployeeLeave::HR)) {
+            return $this->error(403,'The annual allowance register is unavailable.');
+        }
+        $title = 'Annual Leave Allowance Payment Register';
+        $year = self::number($_GET['year'] ?? date('Y'),9999);
+        $department = self::number($_GET['department'] ?? 0);
+        $employee = self::number($_GET['employee'] ?? 0);
+        $location = $_GET['location'] ?? '';
+        $status = $_GET['status'] ?? ($control ? 'combined' : 'unpaid');
+        $format = $_GET['format'] ?? '';
+        if ($year<1900 || !in_array($status,['','combined','paid','unpaid','ineligible'],true)
+            || !in_array($format,['','pdf','xlsx','csv'],true) || !is_string($location) || mb_strlen($location)>250) {
+            return $this->error(422,'Choose valid register filters.');
+        }
+        $register = new \Dtrms\Services\AnnualAllowanceRegister($this->leave);
+        $rows = $register->rows($year,$department,$employee,$location,$status);
+        $totals = $register::totals($rows);
+        $departments = $this->leave->query('SELECT id,name FROM departments ORDER BY name',[])->fetchAll();
+        $employees = $this->leave->query('SELECT id,name,staff_id FROM users ORDER BY name,id',[])->fetchAll();
+        $filters = compact('year','department','employee','location','status');
+        if ($format==='') {
+            return $this->render($actor,'allowances',$title,compact('rows','totals','filters','departments','employees','canPay','control'));
+        }
+        if (count($rows)>1000) {
+            return $this->error(422,'Narrow the register to 1,000 employees or fewer.');
+        }
+        $departmentName = array_column($departments,'name','id')[$department] ?? 'All departments';
+        $employeeName = array_column($employees,'name','id')[$employee] ?? 'All employees';
+        $period = "$year | $departmentName | " . ($location ?: 'All locations') . " | $employeeName | "
+            . ($status ?: 'All statuses') . ' | Generated ' . date('Y-m-d H:i T');
+        $headers = ['Staff ID','Employee','Department','Position','Location','Leave year','Applications','Approved days',
+            'Allowance (NGN)','Status','Completed','Payment date','Reference','Remarks','Processed by','Review reason'];
+        $columns = ['staff_id','name','department','position','location','year','count','days','amount','status',
+            'completed','payment_date','reference','remarks','recorder','reason'];
+        $records = array_map(static fn(array $row): array => array_map(static fn(string $key) => $row[$key],$columns),$rows);
+        $summary = [];
+        foreach ($totals as $label=>$value) {
+            $summary[] = [$label,$value];
+        }
+        $bytes = match ($format) {
+            'xlsx'=>ReportExports::xlsx([['Annual Leave Allowances',$headers,$records,[]],
+                ['Totals',['Measure','Value'],$summary,[]]],$period),
+            'pdf'=>ReportExports::pdfDocument(static function () use ($title,$period,$headers,$records,$summary): void {
+                require BASE_PATH . '/resources/views/employee-leave/allowance-pdf.php';
+            }),
+            'csv'=>self::allowanceCsv([[$title],[$period],$headers,...$records,[],...$summary]),
+        };
+        header('Content-Type: ' . match ($format) {
+            'xlsx'=>'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'pdf'=>'application/pdf',
+            'csv'=>'text/csv; charset=UTF-8',
+        });
+        header('Content-Disposition: attachment; filename="annual-leave-allowances-' . $year . '.' . $format . '"');
+        header('Cache-Control: no-store');
+        return $bytes;
+    }
+
+    private static function allowanceCsv(array $rows): string
+    {
+        $stream = fopen('php://temp','w+b');
+        foreach ($rows as $row) {
+            $row = array_map(static fn($cell) => is_string($cell) && preg_match('/^(?:\s*[=+@-]|[\t\r\n])/u',$cell)
+                ? "'" . $cell : $cell,$row);
+            fputcsv($stream,$row,',','"','');
+        }
+        rewind($stream);
+        $bytes = stream_get_contents($stream);
+        fclose($stream);
+        return $bytes;
     }
 
     private function controlSections(string $fields,string $from,array $args,int $page): array

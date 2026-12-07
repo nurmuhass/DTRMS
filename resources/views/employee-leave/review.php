@@ -2,6 +2,7 @@
 <div class="report-heading"><h1><?= e($data['title']) ?></h1><div class="report-actions">
     <?php if (!EmployeeLeave::office($data['principal'])): ?><a href="/leave">My leave</a><?php endif; ?>
     <?php if ($data['canSeeBalances']): ?><a href="/leave/balances">Employee leave balances</a><?php endif; ?>
+    <?php if ($maySeeAllowance || $data['control']): ?><a href="/leave/allowances"><?= $data['control']?'Annual Leave Allowance Payment Register':'Annual Leave Allowances Awaiting Payment' ?></a><?php endif; ?>
     <?php if (\Dtrms\Middleware\Access::permits($data['principal'],'hr_manage_organization','hr_manager')): ?>
         <a href="/leave/policies">Leave policies</a><a href="/hr-manager/leaves">HR-registered leave</a>
     <?php endif; ?>
